@@ -15,7 +15,8 @@ precision highp float;
 uniform vec2 size;       // Of the canvas, in CSS pixels
 uniform float scale;
 uniform vec4 panel;      // left, top, right, bottom
-uniform float isOpen;
+uniform float seep;      // How far the blood has come out of the panel, 0 to 1
+uniform int hangCount;   // The first of the drops, which hang from the panel
 uniform float contact;   // Where drops meet the pool
 uniform vec4 bounds;     // Around all drops
 uniform int dropCount, ringCount;
@@ -48,16 +49,27 @@ vec2 drop(vec2 p, vec4 q, float neck) {
   float bulb = k < 0. ? length(b) - q.w : k > c * h ? length(b - vec2(0, h)) - neck : dot(b, vec2(c, s)) - q.w;
   return vec2(melt(vec2(thread, 1), vec2(bulb, 1), q.w * .5).x, mix(q.w, neck, smoothstep(0., q.w * 2.7, b.y)));
 }
+float ends(float x) { return smoothstep(10., 90., min(x - panel.x, panel.z - x)); }
+float lip(float x) {
+  return seep * ends(x) * (.6 + 3.4 * smoothstep(-.9, 1.3, sin(x * .019 + 1.) + .7 * sin(x * .047 + 2.) + .3 * sin(x * .13)));
+}
+/// How much of the panel's own body is blood: all of it at the lower edge, reaching up above every drop.
+float soaked(vec2 p) {
+  float up = panel.w - p.y;
+  if (up < 0. || up > 70.) return 0.;
+  float reach = 9. + 5. * sin(p.x * .031) + 3. * sin(p.x * .083 + 1.);
+  for (int i = 0; i < hangCount; i++) {
+    float off = (p.x - drops[i].x) / (9. + drops[i].w * 2.4);
+    reach += drops[i].w * 2.6 * exp(-off * off);
+  }
+  float a = clamp(1. - up / max(2., reach * (.45 + .55 * seep)), 0., 1.);
+  return a * a * (3. - 2. * a) * ends(p.x);
+}
 vec2 field(vec2 p) {
   vec2 d = vec2(1e4, 1.);
-  if (isOpen > .5) {
-    // What has gathered along the lower edge.
-    float x = clamp(p.x, panel.x + 22., panel.z - 22.);
-    float ends = smoothstep(0., 60., min(x - panel.x - 22., panel.z - 22. - x));
-    float thick = (1.2 + 3.6 * ends * smoothstep(-.9, 1.3, sin(x * .019 + 1.) + .7 * sin(x * .047 + 2.) + .3 * sin(x * .13)));
-    d = vec2(length(p - vec2(x, panel.w - .5)) - thick, thick);
-  }
-  for (int i = 0; i < dropCount; i++) d = melt(d, drop(p, drops[i], necks[i]), 13.);
+  // The panel itself, with a lip where it has turned to blood. Drops melt into it.
+  d = vec2(roundBox(p, panel, 20.) - lip(p.x) * smoothstep(panel.w - 14., panel.w, p.y), 5.);
+  for (int i = 0; i < dropCount; i++) d = melt(d, drop(p, drops[i], necks[i]), 15.);
   return d;
 }
 float box(vec2 p, vec2 c, vec2 r, float soft) {
@@ -72,9 +84,12 @@ vec3 room(vec3 r) {
   return light * smoothstep(.0, .35, r.z); // What is behind the drop does not show in it.
 }
 vec4 blood(vec2 p) {
+  const vec3 flesh = vec3(.25, .0, .010);
+  if (roundBox(p, panel, 20.) < 0.) return vec4(mix(flesh * .5 + vec3(.56, .02, .05) * smoothstep(.3, 1., lamp.r), flesh, smoothstep(16., 0., panel.w - p.y)), 1) * soaked(p);
   if (p.x < bounds.x || p.x > bounds.z || p.y < bounds.y || p.y > bounds.w) return vec4(0);
   vec2 f = field(p);
   float cover = clamp(.5 - f.x * scale, 0., 1.);
+  if (p.y > panel.w - 20. && p.y < panel.w + 6.) cover *= smoothstep(0., .25, ends(p.x)); // The rest of the outline stays dry.
   if (cover <= 0.) return vec4(0);
   const vec2 e = vec2(.6, 0);
   vec2 out_ = vec2(field(p + e.xy).x - field(p - e.xy).x, field(p + e.yx).x - field(p - e.yx).x);
@@ -83,19 +98,19 @@ vec4 blood(vec2 p) {
   vec3 n = vec3(out_ * s, sqrt(max(0., 1. - s * s)));
   vec3 r = reflect(vec3(0, 0, -1), n);
   // Dark where one looks along the skin, and lit from inside opposite the window.
-  vec3 c = vec3(.25, .0, .010) * (.18 + .82 * n.z * n.z);
-  c += vec3(.52, .012, .032) * smoothstep(-.1, .8, n.y + n.x * .45) * n.z * smoothstep(1.2, 4., f.y);
+  vec3 c = flesh * (.18 + .82 * n.z * n.z);
+  c += vec3(.52, .012, .032) * smoothstep(-.1, .8, n.y + n.x * .45) * n.z * smoothstep(1.2, 4., f.y) * smoothstep(panel.w - 2., panel.w + 12., p.y);
   c += room(r) * smoothstep(.8, 3., f.y);
   return vec4(c, 1) * cover;
 }
 vec3 haze(vec2 p) {
   vec2 q = (p - vec2(size.x * .5, (panel.y + panel.w) * .5)) / vec2(620., 330.);
-  return vec3(.085, .006, .012) * exp(-dot(q, q)) + lamp * .05 * exp(-max(roundBox(p, panel, 20.), 0.) / 46.) * isOpen;
+  return vec3(.085, .006, .012) * exp(-dot(q, q)) + lamp * .05 * exp(-max(roundBox(p, panel, 20.), 0.) / 46.);
 }
 
 void main() {
   vec2 p = vec2(gl_FragCoord.x, size.y * scale - gl_FragCoord.y) / scale;
-  float inPanel = roundBox(p, panel, 20.) < 0. && isOpen > .5 ? 1. : 0.;
+  float inPanel = roundBox(p, panel, 20.) < 0. ? 1. : 0.;
   float horizon = contact - CAMERA;
   vec4 c = vec4(haze(p) * (1. - inPanel), 0);
 
@@ -120,7 +135,7 @@ void main() {
     float shine = .34 + .62 * pow(1. - c0, 3.);
     vec2 m = vec2(p.x + slope.x * 150., 2. * contact - p.y + slope.y * 130.);
     vec3 seen = haze(m) * 1.3;
-    if (isOpen > .5) {
+    {
       float away = max(0., contact - m.y);
       float inside = smoothstep(1.5 + away * .012, -1.5 - away * .012, roundBox(m, panel, 20.));
       if (inside > 0.) seen = mix(seen, textureLod(mirror, clamp((m - panel.xy) / (panel.zw - panel.xy), 0., 1.), .4 + away * .012).rgb, inside);
@@ -129,7 +144,7 @@ void main() {
 
     float tilt = dot(slope, normalize(vec2(-.35, 1.)));
     vec3 body = vec3(.17, .003, .012) * (.35 + .65 * sides) * (1. + clamp(tilt * 3.5, -.8, 1.6));
-    body += lamp * vec3(.20, .008, .012) * exp(-pow(max(0., p.y - contact) / 190., 2.)) * sides * isOpen;
+    body += lamp * vec3(.20, .008, .012) * exp(-pow(max(0., p.y - contact) / 190., 2.)) * sides;
     vec3 water = body + seen * shine * vec3(1., .62, .6);
     water += vec3(1., .60, .55) * pow(clamp(tilt * 2.6, 0., 1.), 2.5) * .8 * sides;
     c = vec4(mix(haze(p), water * edge * (.25 + .75 * sides), fog), fog);
@@ -137,7 +152,6 @@ void main() {
 
   if (p.y < contact + 1.) {
     vec4 b = blood(p) * clamp(contact + 1. - p.y, 0., 1.);
-    if (isOpen > .5) b *= clamp(.5 + roundBox(p, panel, 20.) * scale, 0., 1.); // It comes from behind the panel.
     c = c * (1. - b.a) + b;
   }
   c.rgb += (random(gl_FragCoord.xy) - .5) / 170. * (1. - inPanel); // Keeps dark gradients free of bands.
@@ -157,7 +171,7 @@ void main() {
   gl.linkProgram(program)
   gl.useProgram(program)
   const u = {}
-  for (const name of ["size", "scale", "panel", "isOpen", "contact", "bounds", "dropCount", "ringCount", "drops", "necks", "rings", "mirror", "lamp"]) u[name] = gl.getUniformLocation(program, name)
+  for (const name of ["size", "scale", "panel", "seep", "hangCount", "contact", "bounds", "dropCount", "ringCount", "drops", "necks", "rings", "mirror", "lamp"]) u[name] = gl.getUniformLocation(program, name)
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -168,11 +182,12 @@ void main() {
   let width = 0, height = 0, scale = 1, quality = 1, pool = 300
   let falling = [], rings = [], lamp = [0.1, 0.05, 0.05]
   let rise = 0, rising = 0 // How far the pool has come up, and until when it does.
+  let seep = isStill.matches ? 1 : 0.25, age = 0
   let isRunning = false, isSeen = true, last = 0, slow = 0, edge = null
 
   // Place along the panel, length at rest, radius.
   const hanging = [[0.06, 12, 3.6], [0.14, 44, 7], [0.22, 9, 3.2], [0.33, 25, 5], [0.45, 11, 3.8], [0.54, 58, 8.5], [0.66, 14, 4.2], [0.77, 35, 6], [0.86, 8, 3.2], [0.94, 20, 4.6]]
-    .map(([at, rest, radius]) => ({ at, rest, radius, length: rest, speed: 0, load: 0 }))
+    .map(([at, rest, radius]) => ({ at, rest, radius, length: 0, speed: 0, load: 0, wait: Math.abs(at - 0.54) * 1.6 }))
   const random = (from, to) => from + Math.random() * (to - from)
   const contact = () => height - pool - rise
 
@@ -190,7 +205,7 @@ void main() {
 
   function box() {
     const a = canvas.getBoundingClientRect(), b = panel.getBoundingClientRect()
-    return { left: b.left - a.left, top: b.top - a.top, right: b.right - a.left, bottom: b.bottom - a.top, isShown: !panel.hidden }
+    return { left: b.left - a.left, top: b.top - a.top, right: b.right - a.left, bottom: b.bottom - a.top }
   }
 
   function ring(x, y, strength) {
@@ -201,11 +216,13 @@ void main() {
 
   function move(dt) {
     const now = box()
-    if (!edge || !now.isShown) edge = now
+    if (!edge) edge = now
     edge = { ...now, bottom: edge.bottom + (now.bottom - edge.bottom) * Math.min(1, dt * 13) }
     rise += ((performance.now() < rising ? 190 : 0) - rise) * Math.min(1, dt * 0.9)
     if (rise < 0.3) rise = 0
     const level = contact()
+    age += dt
+    seep = Math.min(1, seep + dt * 0.35)
 
     for (const h of hanging) {
       if (h.load > 0) {
@@ -213,11 +230,18 @@ void main() {
         h.load += dt * 1.9
         h.length += dt * (12 + 95 * h.load * h.load)
         if (h.load > 1.7) {
-          if (now.isShown) falling.push({ x: at(h), y: edge.bottom + h.length, speed: 150, radius: h.radius * 1.15 })
+          falling.push({ x: at(h), y: edge.bottom + h.length, speed: 150, radius: h.radius * 1.15 })
           h.load = 0
           h.speed = -210
         }
       } else {
+        // At first it seeps out of the panel, slowly. Later it springs back when a drop has gone.
+        if (!h.isOut) {
+          const out = Math.min(1, Math.max(0, age - h.wait) / 2.6)
+          h.length = h.rest * out * out * (3 - 2 * out)
+          h.isOut = out == 1
+          continue
+        }
         h.speed += ((h.rest - h.length) * 70 - h.speed * 13) * dt
         h.length = Math.max(3, h.length + h.speed * dt)
       }
@@ -242,17 +266,17 @@ void main() {
   function draw() {
     if (!edge) return
     const list = [], necks = []
-    if (edge.isShown) for (const h of hanging) {
-      const load = Math.max(0, h.load), radius = h.radius * (1 + load * 0.22)
+    for (const h of hanging) {
+      const load = Math.max(0, h.load), radius = h.radius * (1 + load * 0.22) * Math.min(1, 0.3 + h.length / 14)
       list.push(at(h), edge.bottom, edge.bottom + h.length, radius)
-      necks.push(Math.max(1, h.radius * 0.3 - load * 0.5))
+      necks.push(Math.min(radius * 0.9, Math.max(1, h.radius * 0.3 - load * 0.5)))
     }
     for (const d of falling) {
       const tail = d.isSpray ? 0.6 : Math.min(d.radius * 5, 4 + Math.abs(d.speed) * 0.016)
       list.push(d.x, d.y - tail, d.y, d.radius)
       necks.push(d.isSpray ? d.radius * 0.9 : 0.5)
     }
-    let left = edge.isShown ? edge.left : 1e5, right = edge.isShown ? edge.right : -1e5, top = edge.isShown ? edge.bottom - 8 : 1e5, low = edge.isShown ? edge.bottom + 8 : -1e5
+    let left = edge.left, right = edge.right, top = edge.bottom - 24, low = edge.bottom + 10
     for (let i = 0; i < list.length; i += 4) {
       left = Math.min(left, list[i] - 14); right = Math.max(right, list[i] + 14)
       top = Math.min(top, list[i + 1] - 10); low = Math.max(low, list[i + 2] + 14)
@@ -260,7 +284,8 @@ void main() {
     gl.uniform2f(u.size, width, height)
     gl.uniform1f(u.scale, scale)
     gl.uniform4f(u.panel, edge.left, edge.top, edge.right, edge.bottom)
-    gl.uniform1f(u.isOpen, edge.isShown ? 1 : 0)
+    gl.uniform1f(u.seep, seep)
+    gl.uniform1i(u.hangCount, hanging.length)
     gl.uniform1f(u.contact, contact())
     gl.uniform4f(u.bounds, left, top, right, low)
     gl.uniform1i(u.dropCount, necks.length)
@@ -271,7 +296,7 @@ void main() {
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
-  const isCalm = () => !falling.length && !rings.length && !rise && performance.now() > rising && hanging.every(h => !h.load && Math.abs(h.speed) < 0.5) && Math.abs(edge.bottom - box().bottom) < 0.3
+  const isCalm = () => seep == 1 && hanging.every(h => h.isOut || h.load) && !falling.length && !rings.length && !rise && performance.now() > rising && hanging.every(h => !h.load && Math.abs(h.speed) < 0.5) && Math.abs(edge.bottom - box().bottom) < 0.3
 
   function frame(now) {
     if (!isSeen || document.hidden) { isRunning = false; return }
@@ -290,12 +315,15 @@ void main() {
     if (!width) return
     if (isStill.matches) {
       falling = []; rings = []
+      seep = 1
+      for (const h of hanging) { h.length = h.rest; h.load = 0; h.isOut = true }
       edge = box()
       draw()
       return
     }
     if (isRunning || !isSeen || document.hidden) return
     isRunning = true
+    if (!last) { edge = box(); draw() } // Together with the panel, not after it.
     last = performance.now()
     requestAnimationFrame(frame)
   }
@@ -303,7 +331,7 @@ void main() {
   /// Lets some of what hangs from the panel go.
   function drip(count = 1) {
     if (isStill.matches) return
-    const ready = hanging.filter(h => !h.load).sort(() => Math.random() - 0.5)
+    const ready = hanging.filter(h => !h.load && h.length > 2).sort(() => Math.random() - 0.5)
     for (const h of ready.slice(0, count)) h.load = count > 1 ? random(0.4, 1.1) : 0.8
     wake()
   }
@@ -333,6 +361,13 @@ void main() {
     wake()
   }
 
+  // Now and then a drop falls by itself.
+  function wander() {
+    if (isSeen && !document.hidden) drip()
+    setTimeout(wander, random(3500, 8000))
+  }
+  setTimeout(wander, 4200)
+
   let trail = null
   hero.addEventListener("pointermove", event => {
     if (isStill.matches) return
@@ -350,7 +385,8 @@ void main() {
     wake()
   })
 
-  new ResizeObserver(resize).observe(canvas)
+  resize()
+  new ResizeObserver(() => { if (canvas.clientWidth != width || canvas.clientHeight != height) resize() }).observe(canvas)
   new ResizeObserver(wake).observe(panel)
   new IntersectionObserver(([entry]) => { isSeen = entry.isIntersecting; wake() }).observe(canvas)
   document.addEventListener("visibilitychange", wake)

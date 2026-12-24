@@ -13,8 +13,10 @@
   <meta property="og:image" content="https://saeedvaziry.github.io/bloodline/share.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="logo.png">
-  <link rel="preload" href="fonts/bodoni-moda.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
+  <!-- The page waits for these, so that the launcher and its blood are there from the first moment. -->
+  <script src="blood.js" defer blocking="render"></script>
+  <script src="demo.js" defer blocking="render"></script>
 </head>
 <body>
   <a class="skip" href="#more">Skip the demo</a>
@@ -31,9 +33,9 @@
     </nav>
 
     <h1>Cut straight to it.</h1>
-    <p class="lead"><b>Bloodline is a launcher for macOS.</b> Press ⌥ Space, type a few letters, press Enter. This one works, so try it.</p>
+    <p class="lead"><b>Bloodline is a launcher for macOS.</b> This one works, so try it.</p>
     <p class="get">
-      <a class="button" href="https://github.com/saeedvaziry/bloodline/releases/latest/download/Bloodline.dmg">Download for Mac</a>
+      <a class="button" href="https://github.com/saeedvaziry/bloodline/releases/latest/download/Bloodline.dmg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.500l5 5 5-5M5 20h14"/></svg>Download for Mac</a>
       <span>Free and open source. Apple silicon, macOS 14 or newer.</span>
     </p>
 
@@ -46,7 +48,6 @@
           <div id="preview" hidden></div>
         </div>
       </div>
-      <button class="reopen" id="reopen" type="button" hidden>Open Bloodline again</button>
       <p class="toast" id="toast" role="status"></p>
     </div>
   </header>
@@ -115,11 +116,9 @@ pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
 
   <footer class="wrap">
     <p class="last">Draw first blood.</p>
-    <a class="button" href="https://github.com/saeedvaziry/bloodline/releases/latest/download/Bloodline.dmg">Download for Mac</a>
+    <a class="button" href="https://github.com/saeedvaziry/bloodline/releases/latest/download/Bloodline.dmg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.500l5 5 5-5M5 20h14"/></svg>Download for Mac</a>
     <p class="small"><a href="https://github.com/saeedvaziry/bloodline">Source on GitHub</a>, under the MIT license.</p>
   </footer>
 
-  <script src="blood.js"></script>
-  <script src="demo.js"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 // The launcher on the page. It behaves like the app, as far as a page can.
 (() => {
   const $ = id => document.getElementById(id)
-  const panel = $("panel"), input = $("query"), rows = $("rows"), preview = $("preview"), toast = $("toast"), reopen = $("reopen")
+  const panel = $("panel"), input = $("query"), rows = $("rows"), preview = $("preview"), toast = $("toast")
   const isStill = matchMedia("(prefers-reduced-motion: reduce)").matches
   const MOST = 5
 
@@ -36,7 +36,7 @@
     { title: "Roll a Die", note: "Dice", emoji: "🎲", run: () => show(`You rolled ${1 + Math.floor(Math.random() * 6)}`) },
     { title: "Empty the Trash", note: "System", icon: "trash", run: say("In the app, this empties the Trash") },
     { title: "Lock Screen", note: "System", icon: "lock", run: say("In the app, this locks your Mac") },
-    { title: "Quit Bloodline", note: "Bloodline", icon: "out", run: () => toggle(false) },
+    { title: "Quit Bloodline", note: "Bloodline", icon: "out", run: say("In the app, this quits Bloodline") },
     ...["Safari", "Calendar", "Music", "Notes", "Terminal", "System Settings"].map(title => ({ title, note: "App", icon: "app", run: say(`In the app, this opens ${title}`) })),
   ]
 
@@ -131,7 +131,6 @@
   /// Paints the panel once more for the pool, which reflects it.
   const picture = document.createElement("canvas"), c = picture.getContext("2d")
   function mirror() {
-    if (panel.hidden) return Blood.wake()
     const box = panel.getBoundingClientRect(), style = getComputedStyle(panel), isLight = panel.classList.contains("is-light")
     const color = name => style.getPropertyValue(name).trim()
     const text = (words, x, y, font, fill, most) => { c.font = `${font} -apple-system, system-ui, sans-serif`; c.fillStyle = fill; c.fillText(words, x, y, most) }
@@ -172,14 +171,7 @@
     hiding = setTimeout(() => toast.classList.remove("is-on"), 2400)
   }
 
-  function toggle(isOpen) {
-    panel.hidden = !isOpen
-    reopen.hidden = isOpen
-    if (isOpen) { set(""); input.focus({ preventScroll: true }) } else reopen.focus({ preventScroll: true })
-    mirror()
-  }
-
-  // It types by itself until somebody takes over.
+  // Types what was chosen further down, until somebody takes over.
   let turn = 0
   const stop = () => turn++
   const wait = ms => new Promise(done => setTimeout(done, ms))
@@ -194,18 +186,6 @@
       Blood.drip()
     }
     return mine == turn
-  }
-  async function perform() {
-    const mine = ++turn
-    await wait(1200)
-    if (mine != turn) return
-    for (const text of ["200 * 15%", "cb "]) {
-      if (!await type(text)) return
-      const now = turn
-      await wait(1700)
-      if (now != turn) return
-    }
-    set("")
   }
 
   input.addEventListener("input", () => { stop(); render(); Blood.drip() })
@@ -226,17 +206,15 @@
       run()
     } else if (event.key == "Escape") {
       event.preventDefault()
-      if (input.value) set(""); else toggle(false)
+      set("")
     }
   })
   document.addEventListener("keydown", event => {
-    if (event.altKey && event.code == "Space") { event.preventDefault(); stop(); toggle(panel.hidden) }
+    if (event.altKey && event.code == "Space") { event.preventDefault(); stop(); set(""); input.focus() }
   })
-  reopen.addEventListener("click", () => toggle(true))
 
   for (const button of document.querySelectorAll("[data-try]")) button.addEventListener("click", async () => {
     stop()
-    if (panel.hidden) toggle(true)
     panel.scrollIntoView({ block: "center" })
     await wait(isStill ? 0 : 700)
     type(button.dataset.try)
@@ -251,5 +229,4 @@
 
   render()
   new ResizeObserver(mirror).observe(panel)
-  if (!isStill) perform()
 })()
