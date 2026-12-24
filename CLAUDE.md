@@ -1,7 +1,7 @@
 # Bloodline
 
-A macOS launcher in Blood. The core is a panel, its shortcuts and a loader. Everything else is a plugin. `README.md` has the
-layout. Load the `blood` skill before you write Blood.
+A macOS launcher in Blood. The core is a panel, its shortcuts and a loader. Everything else is a plugin. `docs/GUIDE.md` has
+the layout. Load the `blood` skill before you write Blood.
 
 ## Every feature is a building block
 
@@ -27,7 +27,7 @@ A new building block is done when:
 
 1. A plugin in `plugins/` or `examples/` uses it.
 2. It has a test in `kit/` or `app/`.
-3. `agents/skills/bloodline-plugin/SKILL.md` explains it, because most plugins are made by AI. The README does if users see it.
+3. `agents/skills/bloodline-plugin/SKILL.md` explains it, because most plugins are made by AI. `docs/GUIDE.md` does if users see it. Keep `README.md` very small.
 4. `ABI` in `kit/plugin.blood` went up, if a packed struct or an operation changed.
 
 In the report, say what the user gets and what plugins get.
