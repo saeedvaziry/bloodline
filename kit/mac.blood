@@ -1,0 +1,175 @@
+namespace cast
+
+/// An Objective-C object or class.
+@derive(Copy, Eq) @repr(transparent)
+pub struct Id { priv raw: u64 }
+
+pub fn Id.from_address(address: u64) -> Id { Id { raw: address } }
+pub fn Id.address(id: Id) -> u64 { id.raw }
+
+/// The parts of macOS that the functions below use.
+pub extern service Mac {
+    fn string_create(allocator: u64, text: [u8], encoding: u32, external: bool) -> Id = "CFStringCreateWithBytes";
+    fn string_length(string: Id) -> i64 = "CFStringGetLength";
+    fn string_get(string: Id, mut out: [u8], encoding: u32) -> bool = "CFStringGetCString";
+    fn autorelease(object: Id) -> Id = "objc_autorelease";
+    fn release(object: Id) = "objc_release";
+    @objc("alloc") fn alloc(cls: Id) -> Id;
+    @objc("init") fn init(object: Id) -> Id;
+
+    @objc_class("NSMutableArray") fn ns_array() -> Id;
+    @objc("array") fn array(cls: Id) -> Id;
+    @objc("addObject:") fn add_object(array: Id, object: Id);
+    @objc("containsObject:") fn has_object(array: Id, object: Id) -> bool;
+
+    @objc_class("NSURL") fn ns_url() -> Id;
+    @objc("URLWithString:") fn url(cls: Id, text: Id) -> Option<Id>;
+    @objc("fileURLWithPath:") fn file_url(cls: Id, path: Id) -> Id;
+    @objc_class("NSWorkspace") fn ns_workspace() -> Id;
+    @objc("sharedWorkspace") fn shared_workspace(cls: Id) -> Id;
+    @objc("openURL:") fn open_url(workspace: Id, url: Id) -> bool;
+
+    @objc_class("NSPasteboard") fn ns_pasteboard() -> Id;
+    @objc("generalPasteboard") fn general_pasteboard(cls: Id) -> Id;
+    @objc("changeCount") fn change_count(board: Id) -> i64;
+    @objc("clearContents") fn clear_contents(board: Id) -> i64;
+    @objc("setString:forType:") fn put_string(board: Id, text: Id, kind: Id) -> bool;
+    @objc("stringForType:") fn get_string(board: Id, kind: Id) -> Option<Id>;
+    @objc("types") fn types(board: Id) -> Option<Id>;
+    @objc("dataForType:") fn get_data(board: Id, kind: Id) -> Option<Id>;
+    @objc("setData:forType:") fn put_data(board: Id, data: Id, kind: Id) -> bool;
+    @objc_class("NSPasteboardItem") fn ns_pasteboard_item() -> Id;
+    @objc("writeObjects:") fn put_objects(board: Id, objects: Id) -> bool;
+    @objc("absoluteString") fn url_text(url: Id) -> Id;
+    @objc_class("NSData") fn ns_data() -> Id;
+    @objc("dataWithContentsOfFile:") fn file_data(cls: Id, path: Id) -> Option<Id>;
+    fn data_length(data: Id) -> i64 = "CFDataGetLength";
+    fn data_get(data: Id, from: i64, length: i64, @ptr mut out: [u8]) = "CFDataGetBytes";
+    @objc_class("NSBitmapImageRep") fn ns_bitmap() -> Id;
+    @objc("imageRepWithData:") fn bitmap(cls: Id, data: Id) -> Option<Id>;
+    @objc("representationUsingType:properties:") fn encoded(bitmap: Id, kind: u64, properties: Id) -> Option<Id>;
+    @objc("TIFFRepresentation") fn tiff(bitmap: Id) -> Option<Id>;
+    @objc_class("NSDictionary") fn ns_dictionary() -> Id;
+    @objc("dictionary") fn dictionary(cls: Id) -> Id;
+
+    @objc_class("NSTask") fn ns_task() -> Id;
+    @objc("setExecutableURL:") fn set_executable(task: Id, url: Id);
+    @objc("setArguments:") fn set_arguments(task: Id, arguments: Id);
+    @objc("launchAndReturnError:") fn launch(task: Id, mut error: u64) -> bool;
+}
+
+priv const UTF8: u32 = 0x08000100
+
+/// Opens a file, a folder, an app or a link, like a double click. False if there is no such thing.
+pub fn open(target: str) -> bool needs { Mac } {
+    let url: Option<Id> = if target.starts_with("/") {
+        .Some(Mac.file_url(Mac.ns_url(), ns(target)))
+    } else {
+        Mac.url(Mac.ns_url(), ns(target))
+    }
+    if url is .Some(found) { Mac.open_url(Mac.shared_workspace(Mac.ns_workspace()), found) } else { false }
+}
+
+/// Starts a shell command and does not wait for it. False if it could not start.
+pub fn shell(command: str) -> bool needs { Mac } {
+    let task = Mac.autorelease(Mac.init(Mac.alloc(Mac.ns_task())))
+    let arguments = Mac.array(Mac.ns_array())
+    Mac.add_object(arguments, ns("-c"))
+    Mac.add_object(arguments, ns(command))
+    Mac.set_executable(task, Mac.file_url(Mac.ns_url(), ns("/bin/sh")))
+    Mac.set_arguments(task, arguments)
+    let error: u64 = 0
+    Mac.launch(task, mut error)
+}
+
+/// `text` as one word of a shell command. Use it for anything the user typed, copied or downloaded.
+pub fn quote(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// Puts `text` on the clipboard.
+pub fn copy(text: str) needs { Mac } {
+    let board = Mac.general_pasteboard(Mac.ns_pasteboard())
+    let _ = Mac.clear_contents(board)
+    let _ = Mac.put_string(board, ns(text), ns(TEXT))
+}
+
+/// The text on the clipboard. `.None` if there is none, or if the app that copied it asks
+/// clipboard managers to leave it alone, as password managers do.
+pub fn clipboard() -> Option<str> needs { Mac } {
+    let board = Mac.general_pasteboard(Mac.ns_pasteboard())
+    if is_private(board) { return .None }
+    let found = Mac.get_string(board, ns(TEXT))
+    if found is .Some(text) { .Some(text_of(text)) } else { .None }
+}
+
+priv fn is_private(board: Id) -> bool needs { Mac } {
+    let types = Mac.types(board) ?? return false
+    Mac.has_object(types, ns("org.nspasteboard.ConcealedType")) || Mac.has_object(types, ns("org.nspasteboard.TransientType"))
+}
+
+/// The picture on the clipboard, as the bytes of a PNG file. `.None` if there is none, or if it is
+/// private, as with `clipboard`. Copied files do not count: their pictures are only icons.
+pub fn clipboard_image() -> Option<Vec<u8>> needs { Mac } {
+    let board = Mac.general_pasteboard(Mac.ns_pasteboard())
+    if is_private(board) { return .None }
+    let types = Mac.types(board) ?? return .None
+    if Mac.has_object(types, ns("public.file-url")) { return .None }
+    if Mac.get_data(board, ns(PNG)) is .Some(png) { return .Some(bytes_of(png)) }
+    let raw = Mac.get_data(board, ns(TIFF)) ?? return .None
+    let bitmap = Mac.bitmap(Mac.ns_bitmap(), raw) ?? return .None
+    let png = Mac.encoded(bitmap, 4, Mac.dictionary(Mac.ns_dictionary())) ?? return .None // 4 is PNG.
+    .Some(bytes_of(png))
+}
+
+/// Puts the PNG file at `path` on the clipboard as a picture. False if that did not work.
+pub fn copy_image(path: str) -> bool needs { Mac } {
+    let png = Mac.file_data(Mac.ns_data(), ns(path)) ?? return false
+    let board = Mac.general_pasteboard(Mac.ns_pasteboard())
+    let _ = Mac.clear_contents(board)
+    let ok = Mac.put_data(board, png, ns(PNG))
+    // Some apps only take this.
+    let bitmap = Mac.bitmap(Mac.ns_bitmap(), png) ?? return ok
+    if Mac.tiff(bitmap) is .Some(tiff) { let _ = Mac.put_data(board, tiff, ns(TIFF)) }
+    ok
+}
+
+/// Puts the file at `path` on the clipboard, as the Finder does. A GIF keeps moving where it is pasted. The file has to
+/// stay there until then. False if that did not work.
+pub fn copy_file(path: str) -> bool needs { Mac } {
+    let data = Mac.file_data(Mac.ns_data(), ns(path)) ?? return false
+    let item = Mac.autorelease(Mac.init(Mac.alloc(Mac.ns_pasteboard_item())))
+    let _ = Mac.put_string(item, Mac.url_text(Mac.file_url(Mac.ns_url(), ns(path))), ns("public.file-url"))
+    // For apps that take pictures but no files.
+    let name = path.lower()
+    if name.ends_with(".gif") { let _ = Mac.put_data(item, data, ns("com.compuserve.gif")) }
+    if name.ends_with(".png") { let _ = Mac.put_data(item, data, ns(PNG)) }
+    let all = Mac.array(Mac.ns_array())
+    Mac.add_object(all, item)
+    let board = Mac.general_pasteboard(Mac.ns_pasteboard())
+    let _ = Mac.clear_contents(board)
+    Mac.put_objects(board, all)
+}
+
+priv fn bytes_of(data: Id) -> Vec<u8> needs { Mac } {
+    let length = Mac.data_length(data)
+    let out: Vec<u8> = Vec.zeroed_u8(length.to_u64())
+    Mac.data_get(data, 0, length, mut out)
+    out
+}
+
+/// Goes up each time something is copied.
+pub fn clipboard_count() -> i64 needs { Mac } { Mac.change_count(Mac.general_pasteboard(Mac.ns_pasteboard())) }
+
+priv const TEXT: str = "public.utf8-plain-text"
+priv const PNG: str = "public.png"
+priv const TIFF: str = "public.tiff"
+
+/// An autoreleased `NSString`.
+pub fn ns(text: str) -> Id needs { Mac } { Mac.autorelease(Mac.string_create(0, text, UTF8, false)) }
+
+/// The text of an `NSString`.
+pub fn text_of(string: Id) -> str needs { Mac } {
+    let out: Vec<u8> = Vec.zeroed_u8((Mac.string_length(string) * 3 + 1).to_u64())
+    if !Mac.string_get(string, mut out, UTF8) { return "" }
+    let end = out.find_index { b => b == 0 } ?? 0
+    std.bytes.to_str(out.view_of()[..end]) ?? ""
+}

@@ -1,0 +1,331 @@
+namespace cast
+
+/// A plugin. Only `info` is required.
+pub service Plugin {
+    /// Who the plugin is. Asked once, before `start`.
+    fn info() -> Info;
+    /// Runs once, when the plugin is loaded.
+    fn start(mut me: Memory) {}
+    /// Runs on every keystroke, so keep it quick. `query` is empty when the panel
+    /// opens, and trimmed unless it starts with the plugin's keyword.
+    fn search(mut me: Memory, query: str, mut out: Reply) {}
+    /// Runs when the user picks the item `id`, or presses a hotkey that names it.
+    fn run(mut me: Memory, id: str, mut out: Reply) {}
+    /// Runs every `Info.every` seconds. The panel stays as it is unless `out` says otherwise.
+    fn tick(mut me: Memory, mut out: Reply) {}
+    /// Runs when an item with `preview` is selected. `out` is shown next to the list.
+    fn preview(mut me: Memory, id: str, mut out: Preview) {}
+    /// More things to do with the item `id`, for the menu that `⌘K` opens. Asked while it is open.
+    fn actions(mut me: Memory, id: str, mut out: Vec<Action>) {}
+    /// Runs when the user picks one of them. `out` works as in `run`.
+    fn act(mut me: Memory, id: str, action: str, mut out: Reply) {}
+    /// Runs when the answer to a `Reply.fetch` is here, or when there will be none. The panel stays as it is unless
+    /// `out` says otherwise.
+    fn fetched(mut me: Memory, id: str, got: Fetched, mut out: Reply) {}
+}
+
+/// What the plugin remembers between calls. Gone when it is reloaded.
+pub struct Memory {
+    items: Vec<Item> = []
+    vars: Map<str, str> = Map.new()
+    /// The items that the user pinned or gave a shortcut or an alias, by `id`. The core keeps this up to date.
+    /// `.None` if it cannot tell.
+    pins: Option<Vec<str>> = .None
+    /// The `id` of what is picked in `Info.dropdown`. The core keeps this up to date too.
+    dropdown: str = ""
+    /// What the user chose in `Info.settings`: use `setting`.
+    settings: Map<str, str> = Map.new()
+}
+
+/// The `id` of the choice for the setting `id`: the normal one, until the user picks another. Empty if the app cannot read
+/// what the user chose. Then do nothing that cannot be undone.
+pub fn Memory.setting(me: Memory, id: str) -> str { me.settings.lookup(id) ?? "" }
+
+/// Whether the user wants to keep the item `id`: it has a pin, a shortcut or an alias. Also true if that
+/// is not known, so it is safe to delete the rest.
+pub fn Memory.is_pinned(me: Memory, id: str) -> bool {
+    if me.pins is .Some(pins) { pins.any({ p => p == id }) } else { true }
+}
+
+@derive(bind.Pack)
+pub struct Info {
+    name: str
+    /// Rows that are always there. The core finds them by title, and lists them in its settings, where the user can
+    /// give them a shortcut or an alias. A row from `search` with the same `id` replaces one.
+    commands: Vec<Item> = []
+    /// While the query starts with this word and a space, only this plugin is asked. `search` then
+    /// gets all of it: `"cb "`, `"cb foo"`.
+    keyword: str = ""
+    /// A menu next to the search field while the keyword is typed, for what to search in. `Memory.dropdown` has what is
+    /// picked: the first one, until the user picks another. The core remembers it, and calls `search` when it changes.
+    dropdown: Vec<DropdownItem> = []
+    /// What the user can change about the plugin. The app shows these in its settings and in the `⌘K` menu of the plugin's
+    /// rows, and saves what is picked. `Memory.setting` has it.
+    settings: Vec<Setting> = []
+    hotkeys: Vec<Hotkey> = []
+    /// Seconds between calls to `tick`. 0 is never.
+    every: f64 = 0.0
+    theme: Option<Theme> = .None
+}
+
+@derive(bind.Pack)
+pub struct DropdownItem {
+    id: str
+    title: str
+    /// As in `Item`, or empty.
+    icon: str = ""
+}
+
+/// Something with a few choices: `Setting { id: "keep", title: "Keep History", normal: "7", choices: […] }`.
+@derive(bind.Pack)
+pub struct Setting {
+    id: str
+    title: str
+    /// As in `Item`.
+    icon: str = "slider.horizontal.3"
+    choices: Vec<DropdownItem>
+    /// The `id` of the choice that counts until the user picks one. Empty is the first.
+    normal: str = ""
+}
+
+/// The `id` of the choice that counts, if the user picked `wanted` or nothing.
+pub fn Setting.current(s: Setting, wanted: str) -> str {
+    picked(s.choices, if s.choices.any({ c => c.id == wanted }) { wanted } else { s.normal })
+}
+
+/// Runs the item `id` when `keys` are pressed in any app: `"alt+space"`, `"cmd+shift+v"`. The user can change
+/// the keys in the settings, which show the command with the same `id`.
+@derive(bind.Pack)
+pub struct Hotkey { keys: str, id: str }
+
+/// One row in the list.
+@derive(bind.Pack)
+pub struct Item {
+    id: str
+    title: str
+    subtitle: str = ""
+    /// An SF Symbol (`"globe"`), an emoji, or the path of a file: a picture is shown small, of others the icon.
+    /// Also the `https://` address of a picture, which is loaded when the row is on the screen. A GIF moves.
+    icon: str = "sparkle"
+    /// Higher is closer to the top. `cast.score` makes one from the query.
+    score: i64 = 0
+    /// Moves up when it is picked often. This saves `id` to disk, so leave it off for private text.
+    learn: bool = false
+    /// Draws a bar at the right of the row, from 0.0 (empty) to 1.0 (full). `Reply.again` keeps it moving.
+    progress: Option<f64> = .None
+    /// Shows a pane next to the list, which `Plugin.preview` fills while this item is selected.
+    preview: bool = false
+}
+
+/// What the pane next to the list shows. A picture goes before text.
+@derive(bind.Pack)
+pub struct Preview {
+    text: str = ""
+    /// The path of a picture.
+    image: str = ""
+    /// Short facts under it: `Detail { label: "Size", value: "12 KB" }`.
+    details: Vec<Detail> = []
+}
+
+@derive(bind.Pack)
+pub struct Detail { label: str, value: str }
+
+/// Something to do with an item, besides running it: `Action { id: "copy", title: "Copy", icon: "doc.on.doc" }`.
+@derive(bind.Pack)
+pub struct Action {
+    id: str
+    title: str
+    /// As in `Item`.
+    icon: str = "bolt"
+}
+
+/// What `search`, `run`, `act`, `tick` and `fetched` answer.
+@derive(bind.Pack)
+pub struct Reply {
+    /// From `search`, the rows to add. From `run`, `act` and `tick`, rows to show instead of the current ones.
+    items: Vec<Item> = []
+    /// Shows the rows as a grid with this many next to each other: large icons, and the title of the selected one below.
+    /// From `search` this works in the list of the plugin's keyword. 0 is a list.
+    columns: u64 = 0
+    /// What the panel does after `run`, `act` or `tick`. `tick` starts with `.Stay`.
+    then: Then = .Hide
+    /// Puts this in the search field, and opens the panel or keeps it open.
+    query: Option<str> = .None
+    /// A short message at the bottom of the screen.
+    toast: str = ""
+    /// From `run`, `act` and `tick`: seconds until the next `tick`, once, whatever `Info.every` is. For work in
+    /// small steps. 0 is not.
+    again: f64 = 0.0
+    /// From `run`, `act` and `tick`: closes the panel and types this where the cursor is in the app in front. The clipboard
+    /// stays as it is. For short texts, such as an emoji. If the user has not allowed it yet, it is copied instead.
+    insert: str = ""
+    /// Gets these from the web without waiting, and calls `fetched` for each. From `search`, once the typing stops, and
+    /// only those of the last `search` count. One with an `id` that is already on its way is not asked for again.
+    fetch: Vec<Fetch> = []
+}
+
+/// An `https://` address to get. `id` says what it is for.
+@derive(bind.Pack)
+pub struct Fetch { id: str, url: str }
+
+@derive(bind.Pack)
+pub struct Fetched {
+    /// Of HTTP: 200 is fine, 404 is not there. 0 is no answer at all, as without a connection.
+    status: i64
+    /// The file with the answer, which is deleted after `fetched`. Copy it to keep it. Empty if there is none.
+    file: str = ""
+}
+
+/// The answer as text. `.None` if it is not one with the status 200.
+pub fn Fetched.text(f: Fetched) -> Option<str> needs { std.sys.Fs } {
+    if f.status != 200 { return .None }
+    .Some(std.sys.Fs.read_text(f.file) ?? return .None)
+}
+
+/// `Search` asks for the rows again if the panel is open, and keeps the selected one. Use it when
+/// `tick` finds something new to show. `Update` looks for a new version of Bloodline, and offers to install it.
+@derive(Copy, Eq, bind.Pack)
+pub enum Then { Hide, Stay, Search, Toggle, Reload, Update, Quit }
+
+/// How the panel looks. The first plugin that has one wins.
+@derive(bind.Pack)
+pub struct Theme {
+    placeholder: str = "Search…"
+    /// Of the selected row and the cursor: `"#RRGGBB"`, or empty for the system accent color.
+    accent: str = ""
+    width: f64 = 680.0
+    /// Rows on screen before the list scrolls.
+    rows: u64 = 8
+    row_height: f64 = 46.0
+    /// Of the corners of the panel. The selected row follows it, 8 less.
+    radius: f64 = 20.0
+    input_size: f64 = 22.0
+    text_size: f64 = 14.0
+}
+
+/// Changes when plugins must be compiled again.
+pub const ABI: u32 = 10
+
+/// The calls that go through `serve`.
+pub const VERSION: u32 = 0
+pub const INFO: u32 = 1
+pub const START: u32 = 2
+pub const SEARCH: u32 = 3
+pub const RUN: u32 = 4
+pub const TICK: u32 = 5
+pub const READ: u32 = 6
+pub const PREVIEW: u32 = 7
+/// Its input, and that of `START`, is a packed `Known`.
+pub const KNOWN: u32 = 8
+pub const ACTIONS: u32 = 9
+/// Its input is a packed `Act`.
+pub const ACT: u32 = 10
+/// Its input is a packed `Arrival`.
+pub const FETCHED: u32 = 11
+
+priv struct Session { me: Memory = Memory {}, reply: Vec<u8> = [] }
+
+/// What the core tells a plugin about what the user did with it.
+@derive(bind.Pack)
+pub struct Known {
+    pins: Option<Vec<str>> = .None
+    dropdown: str = ""
+    /// `.None` if the core cannot tell.
+    settings: Option<Vec<Chosen>> = .None
+}
+
+/// What the user picked for a setting.
+@derive(bind.Pack)
+pub struct Chosen { setting: str, choice: str }
+
+/// The action that was picked, and the item that it is for.
+@derive(bind.Pack)
+pub struct Act { id: str, action: str }
+
+@derive(bind.Pack)
+pub struct Arrival { id: str, got: Fetched }
+
+pub fn packed<T: bind.Pack>(value: T) -> Vec<u8> {
+    let out: Vec<u8> = []
+    bind.Pack.pack(value, mut out.items)
+    out
+}
+
+/// `.None` if the bytes are something else.
+pub fn unpacked<T: bind.Pack>(bytes: [u8]) -> Option<T> {
+    try {
+        let reader = bind.reader(bytes)?
+        .Some(bind.Pack.unpack<T>(bytes, mut reader)?)
+    } catch {
+        std.Malformed { .. } => .None
+        bind.TooLarge { .. } => .None
+    }
+}
+
+/// The `id` of what is picked in `all`: `wanted` if that is there, or else the first one.
+pub fn picked(all: Vec<DropdownItem>, wanted: str) -> str {
+    if all.is_empty() || all.any({ d => d.id == wanted }) { wanted.clone() } else { all[0].id.clone() }
+}
+
+priv fn Memory.learn(mut me: Memory, input: [u8]) needs { Plugin } {
+    let known = unpacked<Known>(input) ?? Known {}
+    me.pins = known.pins.clone()
+    let info = Plugin.info()
+    me.dropdown = picked(info.dropdown, known.dropdown)
+    me.settings = Map.new()
+    let .Some(chosen) = known.settings else { return }
+    for s in info.settings {
+        let wanted = ""
+        for c in chosen { if c.setting == s.id { wanted = c.choice.clone() } }
+        me.settings.insert(s.id.clone(), s.current(wanted))
+    }
+}
+
+/// The body of a plugin's one exported function. The core calls it with an operation, gets the
+/// length of the answer, then fetches the answer with `READ`.
+pub fn serve(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 needs { Plugin } {
+    if op == VERSION { return ABI.to_u64() }
+    if op == START {
+        let fresh = Session {}
+        fresh.me.learn(input)
+        fresh.reply = packed(Plugin.info())
+        Plugin.start(mut fresh.me)
+        return std.hot.box_new<Session>(move fresh)
+    }
+    let taken = std.hot.try_box_take<Session>(state)
+    let .Some(s) = move taken else { return 0 }
+    let text = std.bytes.to_str(input) ?? ""
+    let reply = Reply {}
+    match op {
+        READ => { for i in 0..std.num.min(out.len(), s.reply.len()) { out[i] = s.reply[i] } }
+        SEARCH => Plugin.search(mut s.me, text, mut reply)
+        RUN => Plugin.run(mut s.me, text, mut reply)
+        TICK => {
+            reply.then = .Stay
+            Plugin.tick(mut s.me, mut reply)
+        }
+        PREVIEW => {
+            let preview = Preview {}
+            Plugin.preview(mut s.me, text, mut preview)
+            s.reply = packed(preview)
+        }
+        KNOWN => s.me.learn(input)
+        ACTIONS => {
+            let actions: Vec<Action> = []
+            Plugin.actions(mut s.me, text, mut actions)
+            s.reply = packed(actions)
+        }
+        ACT => { if unpacked<Act>(input) is .Some(act) { Plugin.act(mut s.me, act.id, act.action, mut reply) } }
+        FETCHED => {
+            reply.then = .Stay
+            if unpacked<Arrival>(input) is .Some(arrival) { Plugin.fetched(mut s.me, arrival.id, arrival.got, mut reply) }
+        }
+        _ => {}
+    }
+    if op == SEARCH || op == RUN || op == TICK || op == ACT || op == FETCHED {
+        s.reply = packed(reply)
+    }
+    let n = s.reply.len()
+    std.hot.box_put<Session>(state, move s)
+    n
+}

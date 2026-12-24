@@ -1,0 +1,6 @@
+namespace cast
+
+test "sizes and ages" {
+    assert file_size(1) == "1 KB" && file_size(2_350_000) == "2.3 MB"
+    assert ago(5) == "Just now" && ago(125) == "2 min ago" && ago(7300) == "2 h ago"
+}

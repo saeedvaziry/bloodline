@@ -1,0 +1,8 @@
+Package {
+    name: "emoji"
+    deps: [Dep { name: "cast", source: .Path { path: "../../kit" }, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["plugin", "CTFontCreateWithName", "CTFontGetGlyphsForCharacters"]
+        macos: Link { frameworks: ["CoreText"] }
+    }
+}

@@ -1,0 +1,13 @@
+namespace apps
+
+test "apps in folders are found, and hidden ones are not" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        for path in ["Muxy.app", ".muxy-update-1/Muxy.app", ".Old.app", "Tools/Hex.app", "Tools/.Hex.app"] {
+            std.sys.Fs.make_dir_all("/Applications/$path")?
+        }
+        let names: Vec<str> = [a.id.clone() for a in installed()]
+        assert !names.any({ n => n.contains("/.") })
+        assert names.any({ n => n == "/Applications/Muxy.app" })
+        assert names.any({ n => n == "/Applications/Tools/Hex.app" })
+    }
+}

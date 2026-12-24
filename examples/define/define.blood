@@ -1,0 +1,70 @@
+namespace define
+
+/// "define blood" looks a word up on the web. Shows how to get something from the web without holding up the panel:
+/// `search` asks for it, and `fetched` keeps the answer.
+layer Define: cast.Plugin needs { std.sys.Fs, cast.Mac } {
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "Define",
+            commands: [cast.Item { id: "open", title: "Define a Word", subtitle: "define", icon: "character.book.closed" }],
+            keyword: "define",
+        }
+    }
+
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        if !query.starts_with("define ") { return }
+        let word = query[7..].trim().lower()
+        if word.is_empty() || word.len() > 60 { return }
+        if (me.vars.lookup("shown") ?? "") != word {
+            let url = "https://api.dictionaryapi.dev/api/v2/entries/en/"
+            std.enc.push_percent(mut url, word, .Component)
+            out.fetch.push(cast.Fetch { id: word, url })
+            return
+        }
+        out.items = me.items.clone()
+        if me.items.is_empty() {
+            out.items.push(cast.Item { id: "nothing", title: "Nothing found for “$word”", icon: "questionmark.circle" })
+        }
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        match id {
+            "open" => out.query = .Some("define ")
+            "nothing" => out.then = .Stay
+            _ => {
+                cast.copy(id)
+                out.toast = "Copied"
+            }
+        }
+    }
+
+    fn fetched(mut me: cast.Memory, id: str, got: cast.Fetched, mut out: cast.Reply) {
+        if got.status == 0 { out.toast = "No connection" }
+        me.items = meanings(got.text() ?? "") ?? []
+        me.vars.insert("shown", id.clone())
+        out.then = .Search
+    }
+}
+
+/// One row for each meaning in the answer of dictionaryapi.dev.
+pub fn meanings(text: str) -> Vec<cast.Item> fails { std.json.Bad } {
+    let rows: Vec<cast.Item> = []
+    let entries = std.json.Cursor.new(std.bytes.of_str(text))
+    while entries.next_elem()? is .Some(entry) {
+        let groups = entry.field("meanings")?
+        while groups.next_elem()? is .Some(group) {
+            let kind = group.str_or("partOfSpeech", "")?
+            let list = group.field("definitions")?
+            while list.next_elem()? is .Some(one) {
+                let meaning = one.field("definition")?.as_str()?
+                rows.push(cast.Item { id: meaning.clone(), title: meaning, subtitle: kind.clone(), icon: "text.quote", score: 0 - rows.len().to_i64() })
+            }
+        }
+    }
+    rows
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Host, cast.Mac, Define } { cast.serve(state, op, input, mut out) }
+}

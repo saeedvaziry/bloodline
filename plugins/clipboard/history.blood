@@ -1,0 +1,109 @@
+namespace clipboard
+
+/// The choice of the setting that keeps nothing on disk.
+pub const UNTIL_QUIT: str = "quit"
+
+/// More than this, and the list gets slow or the disk full. The oldest go first.
+priv const MOST_ITEMS: u64 = 1000
+priv const MOST_TEXT: u64 = 4_000_000
+priv const MOST_PICTURES: u64 = 500_000_000
+
+/// An item as it is in the file, with the time it was copied in seconds.
+@derive(std.Json)
+priv struct Saved { id: str, title: str, copied: i64 }
+
+pub fn folder() -> str needs { std.sys.Env } { cast.data_folder("clipboard") }
+
+priv fn history_file() -> str needs { std.sys.Env } { "${folder()}/history.json" }
+
+/// How many days to keep items. `.None` if it is not known, or only until the app quits.
+priv fn days(me: cast.Memory) -> Option<i64> { .Some(std.num.parse_i64(me.setting("keep")) ?? return .None) }
+
+/// Reads the history of the last time, and deletes the pictures that are neither in it nor pinned.
+pub fn load(mut me: cast.Memory) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let keep = me.setting("keep")
+    me.vars.insert("keep", keep.clone())
+    if keep == UNTIL_QUIT { std.sys.Fs.remove(history_file()) ?? () }
+    let all: Vec<Saved> = []
+    if std.sys.Fs.exists(history_file()) ?? true {
+        // Only we write this file. If it is broken, keep the pictures, because something in it may need them.
+        let text = std.sys.Fs.read_text(history_file()) ?? return
+        all = std.json.decode<Vec<Saved>>(text) ?? return
+    }
+    for one in all {
+        let is_file = is_picture(one.id)
+        if is_file && !(std.sys.Fs.exists(one.id) ?? false) { continue }
+        let icon: str = if is_file { one.id } else { "doc.on.clipboard" }
+        me.items.push(cast.Item { id: one.id.clone(), title: one.title.clone(), icon: icon.clone(), score: one.copied, preview: true })
+    }
+    let _ = drop_old(mut me)
+    for file in std.sys.Fs.list(folder()) ?? [] {
+        let path = "${folder()}/${file.name}"
+        if is_picture(path) && !me.is_pinned(path) && !me.items.any({ item => item.id == path }) { std.sys.Fs.remove(path) ?? () }
+    }
+}
+
+/// Writes the history down for the next time, if the user wants that. False if it did not work. It is still in memory
+/// then, and the next copy tries again.
+pub fn save(me: cast.Memory) -> bool needs { std.sys.Fs, std.sys.Env } {
+    if days(me).is_none() { return true }
+    let all: Vec<Saved> = [Saved { id: item.id.clone(), title: item.title.clone(), copied: item.score } for item in me.items]
+    try {
+        std.sys.Fs.make_dir_all(folder())?
+        cast.write_private(history_file(), std.bytes.of_str(std.json.encode(all)))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Lets go of what is too old, and does what the setting says now. Quick if there is nothing to do.
+pub fn keep_up(mut me: cast.Memory) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let keep = me.setting("keep")
+    let is_changed = (me.vars.lookup("keep") ?? "") != keep
+    me.vars.insert("keep", keep.clone())
+    if is_changed && keep == UNTIL_QUIT { std.sys.Fs.remove(history_file()) ?? () }
+    if drop_old(mut me) || is_changed { let _ = save(me) }
+}
+
+/// True if something was too old.
+priv fn drop_old(mut me: cast.Memory) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let .Some(most) = days(me) else { return false }
+    let oldest = cast.seconds() - most * 86_400
+    let old: Vec<str> = [item.id.clone() for item in me.items if item.score < oldest]
+    for id in old { forget(mut me, id) }
+    !old.is_empty()
+}
+
+/// Drops the oldest until the rest is small enough. The newest always stays.
+pub fn shrink(mut me: cast.Memory) needs { std.sys.Fs, std.sys.Env } {
+    let text: u64 = 0
+    let pictures: u64 = 0
+    let kept: u64 = 0
+    let old: Vec<str> = []
+    for i in 0..me.items.len() {
+        let id = me.items[me.items.len() - 1 - i].id.clone()
+        if is_picture(id) { pictures += picture_size(id) } else { text += id.len() }
+        if i > 0 && (!old.is_empty() || kept == MOST_ITEMS || text > MOST_TEXT || pictures > MOST_PICTURES) { old.push(id) } else { kept += 1 }
+    }
+    for id in old { forget(mut me, id) }
+}
+
+/// Its name ends with the size: `<hash>-<bytes>.png`.
+priv fn picture_size(path: str) -> u64 {
+    let from = path.rfind("-") ?? return 0
+    std.num.parse_u64(path[from + 1..path.len() - 4]) ?? 0
+}
+
+/// Takes an item out of the history, and deletes its picture unless it is pinned.
+pub fn forget(mut me: cast.Memory, id: str) needs { std.sys.Fs, std.sys.Env } {
+    if is_picture(id) && !me.is_pinned(id) { std.sys.Fs.remove(id) ?? () }
+    me.items.retain { old => old.id != id }
+}
+
+/// Forgets everything that is not pinned. False if it is still on disk.
+pub fn clear(mut me: cast.Memory) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let all: Vec<str> = [item.id.clone() for item in me.items if !me.is_pinned(item.id)]
+    for id in all { forget(mut me, id) }
+    save(me)
+}

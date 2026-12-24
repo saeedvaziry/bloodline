@@ -1,0 +1,7 @@
+[tools]
+"github:anomalyco/blood" = "0.0.19"
+"github:sparkle-project/Sparkle" = { version = "2.11.1", asset_pattern = "Sparkle-*.tar.xz" }
+
+[settings]
+lockfile = true
+lockfile_platforms = ["macos-arm64"]

@@ -1,0 +1,6 @@
+namespace cast
+
+test "quoted text stays one word" {
+    assert quote("a b") == "'a b'"
+    assert quote("it's; rm") == "'it'\\''s; rm'"
+}

@@ -1,0 +1,10 @@
+/// The core: a panel, a hotkey and a loader. Everything you can do with it comes from plugins.
+Package {
+    name: "bloodline"
+    entry: "bloodline.main"
+    deps: [Dep { name: "cast", source: .Path { path: "../kit" }, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["*", "@indirect"]
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreGraphics", "Foundation", "ImageIO"] }
+    }
+}

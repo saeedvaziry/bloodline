@@ -1,0 +1,33 @@
+namespace bloodline
+
+test "hotkeys" {
+    let space = parse_hotkey("alt+space")?
+    assert space.key == 49 && space.modifiers == 2048
+    let v = parse_hotkey("Cmd+Shift+V")?
+    assert v.key == 9 && v.modifiers == 256 + 512
+    assert parse_hotkey("f5")?.modifiers == 0
+    for bad in ["space", "shift+a", "alt+", "alt+nope", "hyper+a", ""] { assert (try parse_hotkey(bad)).is_err() }
+}
+
+test "every key can be saved and read again" {
+    let named: u64 = 0
+    for key in 0..128 {
+        let keys = Keys { key: key.to_u32(), modifiers: 256 + 4096 }
+        let text = keys.text() ?? continue
+        assert parse_hotkey(text)? == keys
+        named += 1
+    }
+    assert named == 53 + 29
+    assert (Keys { key: 2, modifiers: 256 + 512 + 2048 + 4096 }.text() ?? "") == "ctrl+alt+shift+cmd+d"
+}
+
+test "the flags of an event become modifiers and caps" {
+    let cmd_shift = modifiers_of(0x100000 | 0x20000 | 0x100)
+    assert cmd_shift == 256 + 512
+    assert joined(modifier_caps(cmd_shift)) == "⇧⌘"
+    assert modifiers_of(0x10000) == 0 // Caps lock.
+    assert (fixed_cap(SPACE) ?? "") == "Space"
+    assert (fixed_cap(122) ?? "") == "F1"
+    assert fixed_cap(0).is_none()
+    assert digit_of(18) == 1 && digit_of(23) == 5 && digit_of(25) == 9 && digit_of(0) == 0
+}

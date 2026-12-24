@@ -1,0 +1,37 @@
+namespace gif
+
+/// A box with `inside` in it.
+priv fn boxed(name: str, inside: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be((inside.len() + 8).to_u32())
+    out.push_str(name)
+    out.push_bytes(inside)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn joined(a: [u8], b: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(a)
+    out.push_bytes(b)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+test "marks a video as a loop, and moves its index" {
+    let places: Vec<u8> = [0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 200, 0, 0, 0, 250]
+    let index = boxed("moov", boxed("trak", boxed("mdia", boxed("minf", boxed("stbl", boxed("stco", places))))))
+    let start = boxed("ftyp", std.bytes.of_str("isom"))
+    let file = joined(joined(start, index), boxed("mdat", std.bytes.of_str("video")))
+    let looped = as_loop(file) ?? []
+    assert looped.len() == file.len() + 12
+    assert looped[16..20] == std.bytes.of_str("loop")
+    // 200 and 250 are now 212 and 262.
+    let last = 12 + start.len() + index.len()
+    let moved: Vec<u8> = [0, 0, 0, 212, 0, 0, 1, 6]
+    assert looped[last - 8..last] == moved
+}
+
+test "leaves alone what is no MP4 with an index" {
+    assert as_loop(std.bytes.of_str("GIF89a, and more")).is_none()
+    assert as_loop(boxed("ftyp", std.bytes.of_str("isom"))).is_none()
+    assert as_loop([]).is_none()
+}

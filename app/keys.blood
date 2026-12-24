@@ -1,0 +1,150 @@
+namespace bloodline
+
+/// A key code and modifiers, as Carbon wants them.
+@derive(Copy, Eq)
+pub struct Keys { key: u32, modifiers: u32 }
+
+pub const CMD: u32 = 256
+priv const SHIFT: u32 = 512
+
+pub const ENTER: u32 = 36
+pub const TAB: u32 = 48
+pub const SPACE: u32 = 49
+pub const DELETE: u32 = 51
+pub const ESCAPE: u32 = 53
+pub const KEYPAD_ENTER: u32 = 76
+pub const DOWN: u32 = 125
+pub const UP: u32 = 126
+
+/// `name` is for files and plugins, `cap` for the screen. `event` is the bit in the flags of an `NSEvent`.
+priv struct Modifier { name: str, cap: str, bit: u32, event: u64 }
+
+/// In the order in which macOS shows them.
+priv fn all_modifiers() -> Vec<Modifier> {
+    [
+        Modifier { name: "ctrl", cap: "⌃", bit: 4096, event: 0x40000 }
+        Modifier { name: "alt", cap: "⌥", bit: 2048, event: 0x80000 }
+        Modifier { name: "shift", cap: "⇧", bit: SHIFT, event: 0x20000 }
+        Modifier { name: "cmd", cap: "⌘", bit: CMD, event: 0x100000 }
+    ]
+}
+
+/// The modifiers in the flags of an `NSEvent`.
+pub fn modifiers_of(flags: u64) -> u32 {
+    let found: u32 = 0
+    for m in all_modifiers() { if flags & m.event != 0 { found += m.bit } }
+    found
+}
+
+/// Reads `"alt+space"`.
+pub fn parse_hotkey(text: str) -> Keys fails { NotFound } {
+    let modifiers: u32 = 0
+    let parts = text.lower().split("+")
+    for i in 0..parts.len() - 1 {
+        let part = parts[i].clone()
+        let known = all_modifiers()
+        let at = known.find_index { m => m.name == part } ?? fail NotFound {}
+        modifiers = modifiers | known[at].bit
+    }
+    let keys = Keys { key: key_code(parts[parts.len() - 1])?, modifiers }
+    if !keys.is_usable() { fail NotFound {} }
+    keys
+}
+
+/// Without cmd, alt or ctrl the key would stop working everywhere else. Only F keys have no use of their own.
+pub fn Keys.is_usable(k: Keys) -> bool { k.modifiers & ~SHIFT != 0 || k.is_function_key() }
+
+pub fn Keys.is_function_key(k: Keys) -> bool {
+    let name = key_name(k.key) ?? return false
+    name.len() > 1 && name.byte(0) == 'f' && name.byte(1) <= '9'
+}
+
+/// What `parse_hotkey` reads. `.None` for a key without a name.
+pub fn Keys.text(k: Keys) -> Option<str> {
+    let name = key_name(k.key) ?? return .None
+    let out = ""
+    for m in all_modifiers() { if k.modifiers & m.bit != 0 { out.push("${m.name}+") } }
+    out.push(name)
+    .Some(out)
+}
+
+/// The caps of the modifiers: `["⌥", "⌘"]`.
+pub fn modifier_caps(modifiers: u32) -> Vec<str> { [m.cap.clone() for m in all_modifiers() if modifiers & m.bit != 0] }
+
+/// Caps as one word: `"⌥Space"`.
+pub fn joined(caps: Vec<str>) -> str {
+    let out = ""
+    for cap in caps { out.push(cap) }
+    out
+}
+
+/// How the key looks on every keyboard. `.None` if that depends on the layout, as with letters.
+pub fn fixed_cap(key: u32) -> Option<str> {
+    let name = key_name(key) ?? return .None
+    if name.len() == 1 || name == "§" { return .None }
+    let cap = match name {
+        "return" => "↩"
+        "tab" => "⇥"
+        "space" => "Space"
+        "delete" => "⌫"
+        "forwarddelete" => "⌦"
+        "escape" => "Esc"
+        "left" => "←"
+        "right" => "→"
+        "down" => "↓"
+        "up" => "↑"
+        "pageup" => "Page Up"
+        "pagedown" => "Page Down"
+        "home" => "Home"
+        "end" => "End"
+        _ => name.upper()
+    }
+    .Some(cap)
+}
+
+/// The keys from code 0 on, named as on a US keyboard.
+priv fn first_keys() -> Vec<str> {
+    [
+        "a", "s", "d", "f", "h", "g", "z", "x", "c", "v", "§", "b", "q", "w", "e", "r", "y", "t", "1", "2", "3", "4", "6",
+        "5", "=", "9", "7", "-", "8", "0", "]", "o", "u", "[", "i", "p", "return", "l", "j", "'", "k", ";", "\\", ",", "/",
+        "n", "m", ".", "tab", "space", "`", "delete", "", "escape",
+    ]
+}
+
+priv struct Named { key: u32, name: str }
+
+priv fn other_keys() -> Vec<Named> {
+    [
+        Named { key: 122, name: "f1" }, Named { key: 120, name: "f2" }, Named { key: 99, name: "f3" }, Named { key: 118, name: "f4" },
+        Named { key: 96, name: "f5" }, Named { key: 97, name: "f6" }, Named { key: 98, name: "f7" }, Named { key: 100, name: "f8" },
+        Named { key: 101, name: "f9" }, Named { key: 109, name: "f10" }, Named { key: 103, name: "f11" }, Named { key: 111, name: "f12" },
+        Named { key: 105, name: "f13" }, Named { key: 107, name: "f14" }, Named { key: 113, name: "f15" }, Named { key: 106, name: "f16" },
+        Named { key: 64, name: "f17" }, Named { key: 79, name: "f18" }, Named { key: 80, name: "f19" }, Named { key: 90, name: "f20" },
+        Named { key: 123, name: "left" }, Named { key: 124, name: "right" }, Named { key: DOWN, name: "down" }, Named { key: UP, name: "up" },
+        Named { key: 115, name: "home" }, Named { key: 119, name: "end" }, Named { key: 116, name: "pageup" },
+        Named { key: 121, name: "pagedown" }, Named { key: 117, name: "forwarddelete" },
+    ]
+}
+
+priv fn key_code(name: str) -> u32 fails { NotFound } {
+    if name.is_empty() { fail NotFound {} }
+    let first = first_keys()
+    for i in 0..first.len() { if first[i] == name { return i.to_u32() } }
+    for k in other_keys() { if k.name == name { return k.key } }
+    fail NotFound {}
+}
+
+priv fn key_name(key: u32) -> Option<str> {
+    let first = first_keys()
+    let at = key.to_u64()
+    if at < first.len() { return if first[at].is_empty() { .None } else { .Some(first[at].clone()) } }
+    for k in other_keys() { if k.key == key { return .Some(k.name.clone()) } }
+    .None
+}
+
+/// Which of the digits 1 to 9 this key is, whatever the layout. 0 is none.
+pub fn digit_of(key: u32) -> u64 {
+    let digits: Vec<u32> = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+    let at = digits.find_index { d => d == key } ?? return 0
+    at + 1
+}

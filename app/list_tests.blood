@@ -1,0 +1,130 @@
+namespace bloodline
+
+priv fn row(id: str, score: i64) -> Row { Row { plugin: "p", item: cast.Item { id: id.clone(), title: id.clone(), score } } }
+
+priv fn five() -> List {
+    let l = List {}
+    l.fill([row("a", 5), row("b", 4), row("c", 3), row("d", 2), row("e", 1)], Usage {}, 0)
+    l
+}
+
+test "the best row is first and equal rows keep their order" {
+    let l = List {}
+    l.fill([row("x", 1), row("y", 9), row("z", 1)], Usage {}, 0)
+    assert l.rows[0].item.id == "y"
+    assert l.rows[1].item.id == "x"
+    assert l.rows[2].item.id == "z"
+}
+
+test "the selection goes around and stays on screen" {
+    let l = five()
+    l.move_by(-1, 3)
+    assert l.selected == 4 && l.first == 2
+    l.move_by(1, 3)
+    assert l.selected == 0 && l.first == 0
+    for _ in 0..3 { l.move_by(1, 3) }
+    assert l.selected == 3 && l.first == 1
+    let empty = List {}
+    empty.move_by(1, 3)
+    assert empty.selected == 0
+}
+
+test "a row is selected by its key and scrolled to" {
+    let l = five()
+    l.select("p/d", 3)
+    assert l.selected == 3 && l.first == 1
+    l.select("p/gone", 3)
+    assert l.selected == 3
+}
+
+test "a jump stops at the ends" {
+    let l = five()
+    l.jump_by(3, 3)
+    assert l.selected == 3 && l.first == 1
+    l.jump_by(3, 3)
+    assert l.selected == 4 && l.first == 2
+    l.jump_by(-1000, 3)
+    assert l.selected == 0 && l.first == 0
+    let empty = List {}
+    empty.jump_by(3, 3)
+    assert empty.selected == 0
+}
+
+test "scrolling stops at the ends" {
+    let l = five()
+    l.scroll_by(10, 3)
+    assert l.first == 2
+    l.scroll_by(-10, 3)
+    assert l.first == 0
+    l.scroll_by(1, 8)
+    assert l.first == 0
+}
+
+test "items picked often and lately move up, and fade" {
+    let u = Usage {}
+    u.pick("p/x", 1000)
+    let l = List {}
+    l.fill([row("y", 10), row("x", 10)], u, 1000)
+    assert l.rows[0].item.id == "x"
+    assert u.boost("p/x", 1000) > u.boost("p/x", 1000 + 10 * DAY)
+    assert u.boost("p/x", 1000 + 90 * DAY) < 10
+    for _ in 0..500 { u.pick("p/x", 1000) }
+    assert u.boost("p/x", 1000) <= 300
+}
+
+test "usage survives a restart, and bad lines are skipped" {
+    let u = Usage {}
+    u.pick("apps//Applications/Safari.app", 42)
+    u.pick("apps//Applications/Safari.app", 43)
+    let again = Usage.from_text("junk\n${u.to_text()}x\ty\tz\n")
+    assert again.picks.len() == 1
+    let pick = again.picks.get("apps//Applications/Safari.app")?
+    assert pick.count == 2 && pick.last == 43
+}
+
+test "colors" {
+    let c = parse_color("#FF8000")?
+    assert c.red == 1.0 && c.blue == 0.0 && c.green > 0.5 && c.green < 0.51
+    for bad in ["", "FF8000", "#FF80", "#GG0000"] { assert (try parse_color(bad)).is_err() }
+}
+
+/// Eleven rows, four next to each other: 0 to 3, 4 to 7, 8 to 10.
+priv fn grid() -> List {
+    let l = List { columns: 4 }
+    l.fill([row("$i", 0) for i in 0..11], Usage {}, 0)
+    l
+}
+
+test "a grid moves by row and by line" {
+    let l = grid()
+    assert l.lines() == 3 && l.on_screen(2) == 2
+    l.move_by(3, 2)
+    l.move_line(1, 2)
+    assert l.selected == 7 && l.first == 0
+    l.move_line(1, 2)
+    assert l.selected == 10 && l.first == 4 // The last line is shorter.
+    l.move_line(1, 2)
+    assert l.selected == 2 && l.first == 0
+    l.move_line(-1, 2)
+    assert l.selected == 10
+    l.move_by(1, 2)
+    assert l.selected == 0 && l.first == 0
+}
+
+test "a grid jumps and scrolls by lines" {
+    let l = grid()
+    l.jump_by(2, 2)
+    assert l.selected == 8 && l.first == 4
+    l.scroll_by(-1, 2)
+    assert l.first == 0
+    l.scroll_by(9, 2)
+    assert l.first == 4 && l.end(2, 0) == 11
+    l.scroll_by(-9, 2)
+    assert l.end(2, 0) == 8 && l.end(2, 1) == 11
+}
+
+test "a grid has no preview next to it" {
+    let l = List { columns: 4 }
+    l.fill([Row { plugin: "p", item: cast.Item { id: "a", title: "a", preview: true } }], Usage {}, 0)
+    assert !l.has_pane
+}

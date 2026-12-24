@@ -1,0 +1,22 @@
+namespace bloodline
+
+test "long texts are cut between characters" {
+    assert parts_of("").is_empty()
+    assert parts_of("👩🏻‍❤️‍💋‍👨🏻").len() == 1
+    let parts = parts_of("a🎉🎉🎉🎉🎉🎉🎉🎉🎉🎉")
+    assert parts.len() == 2
+    assert parts[0].len() == 19 && parts[1].len() == 2
+    assert std.utf16.utf16_to_utf8_lossy(parts[1]) == "🎉"
+}
+
+test "a key press carries the text and no modifiers" {
+    provide { Cocoa, cast.Mac } {
+        let events = key_events("👩🏻‍❤️‍💋‍👨🏻")
+        assert events.len() == 2
+        let .Some(event) = Cocoa.event_from(Cocoa.ns_event(), events[0]) else { assert false }
+        assert Cocoa.kind(event) == 10
+        assert Cocoa.modifier_flags(event) & 0xFFFF0000 == 0
+        let .Some(text) = Cocoa.characters(event) else { assert false }
+        assert cast.text_of(text) == "👩🏻‍❤️‍💋‍👨🏻"
+    }
+}

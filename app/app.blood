@@ -1,0 +1,725 @@
+namespace bloodline
+
+/// Everything the app keeps between events. `main.blood` owns it and hands it to one event at a time.
+pub struct App {
+    delegate: cast.Id
+    panel: Panel
+    toast: Toast
+    builder: Builder
+    /// The folder in the app with the plugins that come with it.
+    built_in: str
+    usage_file: str
+    plugins: Vec<Plugin> = []
+    list: List = List {}
+    usage: Usage = Usage {}
+    choices_file: str
+    choices: Choices = Choices {}
+    /// The file with the choices has a mistake in it, so it must not be replaced.
+    is_choices_broken: bool = false
+    shortcuts: Vec<Shortcut> = []
+    page: Page = .Search
+    /// The pages that Esc goes back to, the last one first.
+    back: Vec<Place> = []
+    /// What the foot of the page says.
+    note: str = ""
+    /// Keys that need a second press before they are used.
+    unsure: Option<Keys> = .None
+    /// When to put numbers on the rows, because cmd is held. 0 is not.
+    number_at: u64 = 0
+    /// What the plugin says about the selected row, and which row that was.
+    preview: cast.Preview = cast.Preview {}
+    preview_key: str = ""
+    /// Not all pictures were ready the last time.
+    is_unfinished: bool = false
+    web: Web = Web {}
+    /// What plugins want from the web since the last key, and when to get it.
+    wanted: Vec<Wanted> = []
+    fetch_at: u64 = 0
+    /// When the next picture has to move.
+    frame_at: u64 = 0
+    /// How many columns the plugin wants for the rows that it found.
+    columns: u64 = 0
+    /// Which item of the open dropdown Enter would pick. `.None` while it is closed.
+    marked: Option<u64> = .None
+    scrolled: f64 = 0.0
+    /// What to type into the app in front, and when.
+    unsent: str = ""
+    send_at: u64 = 0
+    /// The user was asked to allow typing. Once is enough.
+    has_asked_to_type: bool = false
+    /// Sparkle, in a build that updates itself.
+    updater: Option<cast.Id> = .None
+    /// When to look at the source of the plugins again.
+    next_refresh: u64 = 0
+}
+
+@derive(Copy)
+pub enum Event {
+    Launched
+    Opened
+    Tick
+    Typed
+    Pressed(Key)
+    KeyDown(cast.Id)
+    ModifiersChanged(cast.Id)
+    Hotkey(u32)
+    Draw
+    DrawFrame
+    DrawMenu
+    Clicked(cast.Id)
+    ClickedMenu(cast.Id)
+    /// A task, and the address of the file with what it got.
+    Downloaded(cast.Id, cast.Id)
+    DownloadEnded(cast.Id)
+    Scrolled(cast.Id)
+    LostFocus
+}
+
+@derive(Copy, Eq)
+pub enum Key { Up, Down, Left, Right, Next, Previous, First, Last, PageUp, PageDown, Enter, Escape }
+
+/// What handling an event may use.
+pub bundle Everything = { Cocoa, cast.Mac, Dl, Call, std.sys.Fs, std.sys.Clock }
+
+/// False if the event should go on to where it would go without us.
+pub fn App.handle(mut a: App, event: Event) -> bool needs { Everything } {
+    match event {
+        .Launched => a.launch()
+        .Opened => a.open()
+        .Tick => a.tick()
+        .Typed => {
+            if a.page is .Answer { a.page = .Search }
+            a.marked = .None
+            a.search()
+        }
+        .Pressed(key) => return a.press(key)
+        .KeyDown(key) => return a.key_down(key)
+        .ModifiersChanged(key) => {
+            a.modifiers_changed(key)
+            return false
+        }
+        .Hotkey(id) => a.press_hotkey(id)
+        .Draw => a.draw()
+        .DrawFrame => a.panel.draw_frame()
+        .DrawMenu => { if a.menu() is .Some(menu) { a.panel.draw_menu(menu) } }
+        .ClickedMenu(click) => a.click_menu(click)
+        .Downloaded(task, file) => a.downloaded(task, file)
+        .DownloadEnded(task) => a.download_ended(task)
+        .Clicked(click) => {
+            a.close_menu()
+            if a.panel.row_at(a.list, click) is .Some(row) { a.pick_at(row) }
+        }
+        .Scrolled(wheel) => a.scroll(wheel)
+        .LostFocus => a.hide()
+    }
+    true
+}
+
+priv fn App.draw(mut a: App) needs { Everything } {
+    let key = a.selected_key()
+    if a.list.has_pane && key != a.preview_key {
+        a.preview = a.ask_preview(a.list.rows[a.list.selected].clone()) ?? cast.Preview {}
+        a.preview_key = key
+    }
+    if !a.panel.load_pictures(a.list, a.preview) {
+        a.is_unfinished = true
+        a.wake(0.001)
+    }
+    a.panel.trim_moving(a.list)
+    for address in a.panel.unasked(a.list) {
+        a.panel.add_moving(address, Moving {})
+        let _ = a.web.start(a.delegate, address, .Picture(address.clone()))
+    }
+    let now = std.sys.Clock.now()
+    let next = a.panel.step_pictures(a.list, now)
+    if next != 0 && (a.frame_at == 0 || next < a.frame_at) {
+        // Not more than 30 times a second, however many pictures there are.
+        a.frame_at = std.num.max(next, now + 33_000_000)
+        a.wake((a.frame_at - now).to_f64() / 1_000_000_000.0)
+    }
+    a.panel.draw(a.list, a.foot(), a.preview)
+}
+
+/// Calls `tick` once more, a little late so that it is never too early.
+pub fn App.wake(a: App, seconds: f64) needs { Cocoa } {
+    let _ = Cocoa.timer(Cocoa.ns_timer(), seconds + 0.002, a.delegate, Cocoa.sel(c"tick:"), .None, false)
+}
+
+priv fn App.ask_preview(mut a: App, row: Row) -> Option<cast.Preview> needs { Call } {
+    if !row.item.preview { return .None }
+    for p in mut a.plugins { if p.name == row.plugin { return p.preview(row.item.id) } }
+    .None
+}
+
+priv fn App.launch(mut a: App) needs { Everything } {
+    a.usage = Usage.from_text(std.sys.Fs.read_text(a.usage_file) ?? "")
+    let timer = Cocoa.timer(Cocoa.ns_timer(), 0.5, a.delegate, Cocoa.sel(c"tick:"), .None, true)
+    Cocoa.set_tolerance(timer, 0.1)
+    a.load_choices()
+    a.connect() // The way in works even if no plugin loads.
+    a.refresh()
+    a.open() // So the first launch shows that it works.
+}
+
+// Plugins
+
+/// Loads what is new or changed and drops what is gone. A plugin in the user's folder replaces
+/// the one with the same name that comes with the app.
+priv fn App.refresh(mut a: App) needs { Everything } {
+    let changed = false
+    let sources = a.builder.sources()
+    a.builder.forget_missing(sources)
+    for source in sources {
+        if a.has(source.name, source.stamp) { continue }
+        if std.sys.Fs.exists(a.builder.library(source)) ?? false {
+            // A library that will not load is as bad as one that does not compile.
+            if a.builder.is_failed(source) { continue }
+            if a.add(source.name, source.stamp, a.builder.library(source)) {
+                changed = true
+            } else {
+                a.builder.failed.insert(source.name.clone(), source.stamp.clone())
+            }
+        } else if a.builder.job is .None && !a.builder.is_failed(source) {
+            a.builder.start(source)
+        }
+    }
+    for file in std.sys.Fs.list(a.built_in) ?? [] {
+        if !file.name.ends_with(".dylib") { continue }
+        let name = file.name[..file.name.len() - 6].clone()
+        if sources.any({ s => s.name == name }) || a.has(name, BUILT_IN) { continue }
+        if a.add(name, BUILT_IN, "${a.built_in}/${file.name}") { changed = true }
+    }
+    let before = a.plugins.len()
+    a.plugins.retain { p => p.stamp == BUILT_IN || sources.any({ s => s.name == p.name }) }
+    if changed || a.plugins.len() != before { a.connect() }
+}
+
+priv const BUILT_IN: str = "built-in"
+
+priv fn App.has(a: App, name: str, stamp: str) -> bool { a.plugins.any({ p => p.name == name && p.stamp == stamp }) }
+
+/// Loads a plugin in place of the one with the same name.
+priv fn App.add(mut a: App, name: str, stamp: str, path: str) -> bool needs { Dl, Call } {
+    let loaded = Plugin.load(name, stamp, path, a.known_of(name))
+    let .Some(plugin) = move loaded else { return false }
+    a.plugins.retain { p => p.name != name }
+    a.plugins.push(move plugin)
+    true
+}
+
+/// Applies the theme and the shortcuts of the plugins that are loaded now. The user's come first.
+priv fn App.connect(mut a: App) needs { Everything } {
+    a.plugins.sort_by { x, y => rank(x).cmp(rank(y)) }
+    let theme: Option<cast.Theme> = .None
+    for p in a.plugins {
+        if theme is .None { theme = p.info.theme.clone() }
+    }
+    a.panel.set_theme(theme ?? cast.Theme {})
+    if a.page is .Search { a.page_placeholder() }
+    // While keys are being recorded, none may do anything.
+    if !(a.page is .Record(_)) { a.connect_shortcuts() }
+    a.layout()
+}
+
+pub fn App.connect_shortcuts(mut a: App) needs { Cocoa } {
+    a.disconnect_shortcuts()
+    a.shortcuts = a.choices.shortcuts(a.defaults())
+    // One of a plugin that is not loaded would do nothing.
+    let names: Vec<str> = [p.name.clone() for p in a.plugins]
+    a.shortcuts.retain { s => s.row.plugin == CORE || names.any({ n => n == s.row.plugin }) }
+    for i in 0..a.shortcuts.len() { a.shortcuts[i].handle = register(a.shortcuts[i].keys, i) ?? 0 }
+}
+
+pub fn App.disconnect_shortcuts(mut a: App) needs { Cocoa } {
+    for s in mut a.shortcuts {
+        if s.handle != 0 { let _ = Cocoa.unregister_hotkey(s.handle) }
+        s.handle = 0
+    }
+}
+
+/// `.None` if another app has these keys.
+pub fn register(keys: Keys, at: u64) -> Option<u64> needs { Cocoa } {
+    let handle: u64 = 0
+    let id = HotkeyId { signature: 0x46434153, id: at.to_u32() }
+    if Cocoa.register_hotkey(keys.key, keys.modifiers, move id, Cocoa.event_target(), 0, mut handle) == 0 { .Some(handle) } else { .None }
+}
+
+/// The shortcuts that plugins ask for, with the row that each one stands for.
+pub fn App.defaults(a: App) -> Vec<Default> {
+    let found: Vec<Default> = []
+    for p in a.plugins {
+        for wanted in p.info.hotkeys {
+            let row = p.command(wanted.id) ?? Row {
+                plugin: p.name.clone(),
+                item: cast.Item { id: wanted.id.clone(), title: "${p.info.name}: ${wanted.id}", subtitle: p.info.name.clone() },
+            }
+            found.push(Default { row, keys: wanted.keys.clone() })
+        }
+    }
+    found
+}
+
+priv fn rank(p: Plugin) -> str { if p.stamp == BUILT_IN { "1${p.name}" } else { "0${p.name}" } }
+
+pub fn App.ask(mut a: App, plugin: str, op: u32, input: [u8]) -> Option<cast.Reply> needs { Call } {
+    for p in mut a.plugins {
+        if p.name == plugin { return p.ask(op, input) }
+    }
+    .None
+}
+
+priv fn App.tick(mut a: App) needs { Everything } {
+    let now = std.sys.Clock.now()
+    a.toast.tick(now)
+    if a.send_at != 0 && now >= a.send_at {
+        a.send_at = 0
+        type_text(std.mem.take(mut a.unsent))
+    }
+    if a.fetch_at != 0 && now >= a.fetch_at {
+        a.fetch_at = 0
+        for w in std.mem.take(mut a.wanted) { a.fetch(w.plugin, w.fetch) }
+        a.layout()
+    }
+    if a.frame_at != 0 && now >= a.frame_at {
+        a.frame_at = 0
+        Cocoa.redraw(a.panel.list, true)
+    }
+    if a.is_unfinished {
+        a.is_unfinished = false
+        Cocoa.redraw(a.panel.list, true)
+    }
+    if a.number_at != 0 && now >= a.number_at {
+        a.number_at = 0
+        a.list.is_numbered = true
+        Cocoa.redraw(a.panel.list, true)
+    }
+    let answers: Vec<Answer> = []
+    for p in mut a.plugins {
+        let asked = p.again > 0 && now >= p.again
+        if asked || (p.info.every > 0.0 && now >= p.next_tick) {
+            p.again = 0
+            p.next_tick = now + (p.info.every * 1_000_000_000.0).to_u64()
+            let answer = p.ask(cast.TICK, "")
+            if move answer is .Some(reply) { answers.push(Answer { plugin: p.name.clone(), reply }) }
+        }
+    }
+    for answer in answers { a.follow(answer.plugin, answer.reply) }
+    // Plugins can ask for many ticks a second, but files do not change that often.
+    if now < a.next_refresh { return }
+    a.next_refresh = now + 400_000_000
+    let built = a.builder.finish()
+    a.refresh()
+    match built {
+        .Ready(source) => { if a.has(source.name, source.stamp) { a.say("${source.name} is ready") } else { a.say("${source.name} does not load") } }
+        .Failed(name) => a.say("$name does not compile")
+        .Nothing => return
+    }
+    a.search_again()
+}
+
+/// Asks for one more tick of `plugin`, in between the usual ones.
+priv fn App.tick_again(mut a: App, plugin: str, seconds: f64) needs { Everything } {
+    let due = std.sys.Clock.now() + (seconds * 1_000_000_000.0).to_u64()
+    for p in mut a.plugins { if p.name == plugin { p.again = due } }
+    a.wake(seconds)
+}
+
+/// What a plugin said.
+pub struct Answer { plugin: str, reply: cast.Reply }
+
+// The web
+
+/// Something that a plugin wants to have.
+pub struct Wanted { plugin: str, fetch: cast.Fetch }
+
+priv fn App.fetch(mut a: App, plugin: str, f: cast.Fetch) needs { Everything } {
+    if a.web.is_asked(plugin, f.id) { return }
+    if !a.web.start(a.delegate, f.url, .Answer { plugin: plugin.clone(), id: f.id.clone() }) { a.say("$plugin can only fetch https addresses") }
+}
+
+/// Whether the plugin whose keyword is typed waits for something from the web.
+pub fn App.is_loading(a: App) -> bool needs { Cocoa, cast.Mac } {
+    let owner = a.keyword_owner(a.panel.query())
+    !owner.is_empty() && (a.fetch_at != 0 || a.web.is_waiting(owner))
+}
+
+priv fn App.downloaded(mut a: App, task: cast.Id, file: cast.Id) needs { Everything } {
+    let what = a.web.take(task) ?? return
+    let status = status_of(task)
+    let path = if Cocoa.url_path(file) is .Some(p) { cast.text_of(p) } else { "" }
+    match what {
+        .Picture(address) => {
+            if status == 200 { a.panel.add_moving(address, load_moving(path)) }
+            Cocoa.redraw(a.panel.list, true)
+        }
+        .Answer { plugin, id } => a.arrived(plugin, id, cast.Fetched { status, file: path })
+    }
+}
+
+/// Comes after `downloaded` too, but then there is nothing left to do.
+priv fn App.download_ended(mut a: App, task: cast.Id) needs { Everything } {
+    if a.web.take(task) is .Some(what) && what is .Answer { plugin, id } { a.arrived(plugin, id, cast.Fetched { status: 0 }) }
+}
+
+priv fn App.arrived(mut a: App, plugin: str, id: str, move got: cast.Fetched) needs { Everything } {
+    // It may be gone, or have been replaced since.
+    if !a.plugins.any({ p => p.name == plugin }) { return }
+    a.obey(plugin, a.ask(plugin, cast.FETCHED, cast.packed(cast.Arrival { id: id.clone(), got })))
+    a.layout() // It may no longer be loading.
+}
+
+pub fn App.say(mut a: App, text: str) needs { Cocoa, cast.Mac, std.sys.Clock } { a.toast.show(text, std.sys.Clock.now()) }
+
+// Searching
+
+priv fn App.open(mut a: App) needs { Everything } {
+    a.show_search("")
+    a.panel.show()
+}
+
+/// Every way to close the panel. The next time it starts with an empty search.
+pub fn App.hide(mut a: App) needs { Everything } {
+    a.panel.hide()
+    a.panel.forget_pictures() // They take a lot of memory.
+    a.web.cancel_pictures()
+    a.wanted = []
+    a.fetch_at = 0
+    a.frame_at = 0
+    a.leave_pages()
+}
+
+/// Goes to the search page, from any other.
+pub fn App.show_search(mut a: App, query: str) needs { Everything } {
+    a.leave_pages()
+    a.page_placeholder()
+    a.set_query(query)
+}
+
+pub fn App.set_query(mut a: App, text: str) needs { Everything } {
+    a.panel.set_query(text)
+    a.search()
+}
+
+/// Fills the list of the page for what is in the search field.
+pub fn App.search(mut a: App) needs { Everything } {
+    a.columns = 0
+    a.wanted = []
+    a.fetch_at = 0
+    let rows = a.page_rows()
+    a.list.columns = a.columns
+    let is_search = a.page is .Search
+    for row in mut rows { a.decorate(mut row) }
+    if is_search { a.list.fill(move rows, a.usage, cast.seconds()) } else { a.list.fill(move rows, Usage {}, 0) }
+    a.preview_key = "" // It may be about something that has changed.
+    if !is_search { a.list.has_pane = false }
+    if !a.wanted.is_empty() {
+        a.fetch_at = std.sys.Clock.now() + TYPING
+        a.wake(TYPING.to_f64() / 1_000_000_000.0)
+    }
+    a.layout()
+}
+
+/// How long after the last key plugins get what they want from the web, in nanoseconds.
+priv const TYPING: u64 = 250_000_000
+
+/// Shows the alias and the shortcut that a row has.
+pub fn App.decorate(a: App, mut row: Row) needs { Cocoa, cast.Mac } {
+    let key = row.key()
+    if row.alias.is_empty() { row.alias = a.choices.alias(key) }
+    row.is_pinned = a.choices.is_pinned(key)
+    if !row.caps.is_empty() { return }
+    for s in a.shortcuts { if s.row.key() == key { row.caps = s.keys.caps() } }
+}
+
+/// The rows for what is typed on the search page.
+pub fn App.found_rows(mut a: App) -> Vec<Row> needs { Everything } {
+    let typed = a.panel.query()
+    let only = a.keyword_owner(typed)
+    let query = if only.is_empty() { typed.trim().clone() } else { typed.clone() }
+    let answers = a.ask_all(query, only)
+    for one in answers {
+        if one.plugin == only { a.columns = one.reply.columns }
+        for f in one.reply.fetch {
+            if !a.web.is_asked(one.plugin, f.id) { a.wanted.push(Wanted { plugin: one.plugin.clone(), fetch: f.clone() }) }
+        }
+    }
+    let rows = rows_of(answers)
+    let words = query.clone()
+    for p in a.plugins { if p.name == only { words = query[p.info.keyword.len() + 1..].trim().clone() } }
+    a.choices.add_pins(only, words, mut rows)
+    let names: Vec<str> = [p.name.clone() for p in a.plugins]
+    rows.retain { r => r.plugin == CORE || names.any({ n => n == r.plugin }) } // Not the pins of plugins that are gone.
+    if only.is_empty() {
+        let settings = settings_row()
+        if !query.is_empty() && cast.score(query, settings.item.title) is .Some(points) {
+            settings.item.score = points
+            rows.push(move settings)
+        }
+        a.add_aliases(query, mut rows)
+        a.builder.failed.for_each { name, _ =>
+            let row = broken(name)
+            if cast.score(query, row.item.title) is .Some(points) {
+                // First when nothing is typed, and never in the way after that.
+                row.item.score = if query.is_empty() { 3000 } else { points }
+                rows.push(move row)
+            }
+        }
+    }
+    rows
+}
+
+/// What the plugins find, or only the one named `only`.
+pub fn App.ask_all(mut a: App, query: str, only: str) -> Vec<Answer> needs { Call } {
+    let answers: Vec<Answer> = []
+    for p in mut a.plugins {
+        if !only.is_empty() && p.name != only { continue }
+        answers.push(Answer { plugin: p.name.clone(), reply: p.found(query, only.is_empty() && !query.is_empty()) })
+    }
+    answers
+}
+
+pub fn rows_of(answers: Vec<Answer>) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for a in answers { for item in a.reply.items { rows.push(Row { plugin: a.plugin.clone(), item: item.clone() }) } }
+    rows
+}
+
+/// Puts the items whose alias is typed at the top, also when their title does not match.
+priv fn App.add_aliases(a: App, query: str, mut rows: Vec<Row>) {
+    for choice in a.choices.items {
+        let points = alias_score(choice.alias, query) ?? continue
+        let key = choice.key()
+        if rows.find_index({ r => r.key() == key }) is .Some(at) {
+            rows[at].item.score = std.num.max(rows[at].item.score, points)
+        } else if a.row_of(choice) is .Some(row) {
+            row.item.score = points
+            rows.push(row.clone())
+        }
+    }
+}
+
+/// The row of a choice as it is now. `.None` if its plugin is gone.
+pub fn App.row_of(a: App, choice: Choice) -> Option<Row> {
+    if choice.plugin == CORE { return .Some(choice.row()) }
+    for p in a.plugins {
+        if p.name == choice.plugin { return .Some(p.command(choice.id) ?? choice.row()) }
+    }
+    .None
+}
+
+/// Fills the open list again and keeps the selected row. Leaves every page but the search alone.
+priv fn App.search_again(mut a: App) needs { Everything } {
+    if !a.panel.is_visible() || !(a.page is .Search) { return }
+    let selected = a.selected_key()
+    a.search()
+    a.select(selected)
+}
+
+/// The key of the selected row, or nothing.
+pub fn App.selected_key(a: App) -> str {
+    if a.list.selected < a.list.rows.len() { a.list.rows[a.list.selected].key() } else { "" }
+}
+
+pub fn App.select(mut a: App, key: str) needs { Cocoa } {
+    a.list.select(key, a.visible())
+    Cocoa.redraw(a.panel.list, true)
+}
+
+/// The plugin whose keyword the query starts with, or nothing.
+pub fn App.keyword_owner(a: App, query: str) -> str {
+    for p in a.plugins {
+        if !p.info.keyword.is_empty() && query.starts_with("${p.info.keyword} ") { return p.name.clone() }
+    }
+    ""
+}
+
+/// The row that opens the compiler's message.
+priv fn broken(name: str) -> Row {
+    Row {
+        plugin: "",
+        item: cast.Item { id: name.clone(), title: "$name does not work", subtitle: "Show why", icon: "exclamationmark.triangle" },
+    }
+}
+
+pub fn App.layout(a: App) needs { Cocoa, cast.Mac } { a.panel.layout(a.list, a.foot().is_some(), a.menu()) }
+
+/// How many lines a full panel shows.
+priv fn App.visible(a: App) -> u64 { a.panel.visible(a.list) }
+
+priv fn App.scroll(mut a: App, event: cast.Id) needs { Cocoa } {
+    // A mouse wheel counts in lines, a trackpad in points.
+    let unit = if Cocoa.is_precise(event) { a.panel.line_height(a.list) } else { 1.0 }
+    a.scrolled -= Cocoa.scroll_delta(event) / unit
+    let rows = a.scrolled.to_i64()
+    if rows == 0 { return }
+    a.scrolled -= rows.to_f64()
+    a.list.scroll_by(rows, a.visible())
+    Cocoa.redraw(a.panel.list, true)
+}
+
+// Running
+
+/// False if the key should do what it does in any text field.
+priv fn App.press(mut a: App, key: Key) -> bool needs { Everything } {
+    let visible = a.visible()
+    match key {
+        .Up => a.list.move_line(-1, visible)
+        .Down => a.list.move_line(1, visible)
+        .Left | .Right => {
+            if a.list.columns == 0 || a.list.rows.is_empty() { return false }
+            a.list.move_by(if key == .Left { -1 } else { 1 }, visible)
+        }
+        .Next => a.list.move_by(1, visible)
+        .Previous => a.list.move_by(-1, visible)
+        .First => a.list.jump_by(-a.list.rows.len().to_i64(), visible)
+        .Last => a.list.jump_by(a.list.rows.len().to_i64(), visible)
+        .PageUp => a.list.jump_by(-visible.to_i64(), visible)
+        .PageDown => a.list.jump_by(visible.to_i64(), visible)
+        .Enter => {
+            a.pick()
+            return true
+        }
+        .Escape => {
+            a.escape()
+            return true
+        }
+    }
+    Cocoa.redraw(a.panel.list, true)
+    true
+}
+
+/// One step back: to the page before, then an empty search, then closed.
+priv fn App.escape(mut a: App) needs { Everything } {
+    if !a.back.is_empty() {
+        a.go_back()
+    } else if !(a.page is .Search) || !a.panel.query().is_empty() {
+        a.show_search("")
+    } else {
+        a.hide()
+    }
+}
+
+/// Picks the row at `position` on the screen.
+pub fn App.pick_at(mut a: App, position: u64) needs { Everything } {
+    let at = a.list.first + position
+    if at >= a.list.rows.len() { return }
+    a.list.selected = at
+    a.pick()
+}
+
+/// Does what Enter does to the selected row.
+priv fn App.pick(mut a: App) needs { Everything } {
+    if a.page is .Alias(target) {
+        a.save_alias(target.clone())
+        return
+    }
+    if a.list.selected >= a.list.rows.len() { return }
+    let row = a.list.rows[a.list.selected].clone()
+    match a.page.clone() {
+        .Search | .Answer => a.run_row(row)
+        .Settings => a.change(row)
+        .Actions(target) => a.act(target, row.item.id)
+        .Setting(target) => a.pick_setting(target, row.item.id)
+        .Record(_) => a.pick_while_recording(row)
+        .Alias(_) => {}
+    }
+}
+
+/// Runs a row that the user picked, and remembers that if its plugin wants it to.
+pub fn App.run_row(mut a: App, row: Row) needs { Everything } {
+    if row.plugin.is_empty() {
+        let _ = cast.open(a.builder.log(row.item.id))
+        a.hide()
+        return
+    }
+    if row.item.learn {
+        a.usage.pick(row.key(), cast.seconds())
+        std.sys.write_text(a.usage_file, a.usage.to_text()) catch { std.sys.IoError { .. } => a.say("Could not save what you use most") }
+    }
+    a.run(row.plugin, row.item.id)
+}
+
+priv fn App.press_hotkey(mut a: App, id: u32) needs { Everything } {
+    let at = id.to_u64()
+    if at >= a.shortcuts.len() { return }
+    let row = a.shortcuts[at].row.clone()
+    a.run(row.plugin, row.item.id)
+}
+
+priv fn App.run(mut a: App, plugin: str, item: str) needs { Everything } {
+    if plugin == CORE {
+        if item == TOGGLE { a.toggle() } else { a.show_settings() }
+        return
+    }
+    a.obey(plugin, a.ask(plugin, cast.RUN, item))
+}
+
+/// Does what a plugin answered, if it did.
+pub fn App.obey(mut a: App, plugin: str, move answer: Option<cast.Reply>) needs { Everything } {
+    let .Some(reply) = move answer else {
+        a.say("$plugin crashed and was restarted")
+        return
+    }
+    a.follow(plugin, reply)
+}
+
+priv fn App.toggle(mut a: App) needs { Everything } { if a.panel.is_visible() { a.hide() } else { a.open() } }
+
+/// Does what a plugin answered to `run`, `act`, `tick` or `fetched`.
+priv fn App.follow(mut a: App, plugin: str, reply: cast.Reply) needs { Everything } {
+    if !reply.toast.is_empty() { a.say(reply.toast) }
+    if reply.again > 0.0 { a.tick_again(plugin, std.num.clamp(reply.again, 0.01, 86_400.0)) }
+    for f in reply.fetch { a.fetch(plugin, f) }
+    if !reply.insert.is_empty() {
+        a.insert(reply.insert)
+    } else if reply.query is .Some(query) {
+        a.show_search(query)
+        a.panel.show()
+    } else if !reply.items.is_empty() {
+        let rows: Vec<Row> = [Row { plugin: plugin.clone(), item: i.clone() } for i in reply.items]
+        a.leave_pages()
+        a.page = .Answer
+        a.list.columns = reply.columns
+        a.page_placeholder()
+        for row in mut rows { a.decorate(mut row) }
+        a.list.fill(move rows, a.usage, cast.seconds())
+        a.layout()
+        a.panel.show()
+    } else {
+        match reply.then {
+            .Hide => a.hide()
+            .Stay => {}
+            .Search => a.search_again()
+            .Toggle => a.toggle()
+            .Reload => a.reload()
+            .Update => a.update()
+            .Quit => Cocoa.terminate(Cocoa.shared_application(Cocoa.ns_application()), .None)
+        }
+    }
+}
+
+/// Closes the panel and types `text` into the app in front, or copies it if macOS does not let us type.
+priv fn App.insert(mut a: App, text: str) needs { Everything } {
+    a.hide()
+    if !may_type(!a.has_asked_to_type) {
+        a.has_asked_to_type = true
+        cast.copy(text)
+        a.say("Copied. To have it typed for you, allow Bloodline under Accessibility")
+        return
+    }
+    // The other app needs a moment to get the keyboard back.
+    let wait: f64 = if give_back_focus() { 0.3 } else { 0.1 }
+    a.unsent.push(text)
+    a.send_at = std.sys.Clock.now() + (wait * 1_000_000_000.0).to_u64()
+    a.wake(wait)
+}
+
+/// Starts every plugin over, and compiles the broken ones again.
+priv fn App.reload(mut a: App) needs { Everything } {
+    a.hide()
+    a.load_choices()
+    a.plugins = []
+    a.builder.failed = Map.new()
+    a.refresh()
+    a.say("Plugins reloaded")
+}

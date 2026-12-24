@@ -1,0 +1,32 @@
+namespace bloodline
+
+test "cells are a little wider than high, and fill the width" {
+    assert grid_lines(724.0, 400.0, 8) == 5
+    assert grid_lines(724.0, 400.0, 4) == 3
+    assert grid_lines(724.0, 10.0, 1) == 1 // Never none.
+    let first = cell_area(0, 4, 740.0, 130.0)
+    let last = cell_area(7, 4, 740.0, 130.0)
+    assert first.x == 12.0 && first.y == 4.0
+    assert last.x + last.width == 728.0 && last.y == 134.0
+}
+
+test "a frame without a time gets a tenth of a second" {
+    assert frame_time(0.0) == 100_000_000
+    assert frame_time(0.01) == 100_000_000
+    assert frame_time(0.5) == 500_000_000
+}
+
+test "only https addresses are pictures from the web" {
+    assert is_web("https://example.com/a.gif") && !is_web("http://example.com/a.gif") && !is_web("/tmp/a.gif") && !is_web("photo")
+}
+
+test "a click in the menu finds the item, or the button" {
+    let menu = Menu { items: [cast.DropdownItem { id: "a", title: "A" }, cast.DropdownItem { id: "b", title: "B" }], picked: 0, marked: .Some(0) }
+    assert menu.item_at(10.0).is_none()
+    assert menu.item_at(45.0) == .Some(0)
+    assert menu.item_at(75.0) == .Some(1)
+    assert menu.item_at(500.0) == .Some(1)
+    assert menu.reach() > 0.0
+    menu.marked = .None
+    assert menu.reach() == 0.0
+}

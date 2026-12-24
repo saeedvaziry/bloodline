@@ -1,0 +1,84 @@
+namespace emoji
+
+pub extern service Fonts {
+    fn font(name: cast.Id, size: f64, matrix: u64) -> cast.Id = "CTFontCreateWithName";
+    fn has_glyphs(font: cast.Id, @ptr text: [u16], @ptr mut glyphs: [u16], count: i64) -> bool = "CTFontGetGlyphsForCharacters";
+}
+
+/// Finds emoji by name and by what they are used for. Enter types one into the app in front.
+layer Emoji: cast.Plugin needs { cast.Mac, Fonts } {
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "Emoji",
+            commands: [cast.Item { id: "open", title: "Search Emoji", subtitle: "em", icon: "face.smiling" }],
+            keyword: "em",
+            dropdown: groups(),
+        }
+    }
+
+    /// Looks up which new emoji this Mac can draw.
+    fn start(mut me: cast.Memory) {
+        let font = cast.Mac.autorelease(Fonts.font(cast.ns("AppleColorEmoji"), 12.0, 0))
+        for line in NAMES.lines() {
+            let parts = line.split("|")
+            if parts.len() < 4 || me.vars.contains(parts[3]) { continue }
+            let units = std.utf16.utf8_to_utf16(parts[3])
+            let glyphs: Vec<u16> = [0 for _ in units]
+            let is_there = Fonts.has_glyphs(font, units, mut glyphs, units.len().to_i64())
+            me.vars.insert(parts[3].clone(), if is_there { "yes" } else { "" })
+        }
+    }
+
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        if !query.starts_with("em ") { return }
+        out.columns = 8
+        let is_wanted = true
+        for line in NAMES.lines() {
+            if line.starts_with("=") {
+                is_wanted = me.dropdown == ALL || me.dropdown == line[1..]
+                continue
+            }
+            if !is_wanted { continue }
+            let parts = line.split("|")
+            if parts.len() > 3 && (me.vars.lookup(parts[3]) ?? "").is_empty() { continue }
+            let points = cast.score_words(query[3..], parts[1], parts[2]) ?? continue
+            out.items.push(cast.Item { id: parts[0].clone(), title: parts[1].clone(), icon: parts[0].clone(), score: points, learn: true })
+        }
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        if id == "open" { out.query = .Some("em ") } else { out.insert = id.clone() }
+    }
+
+    fn actions(mut me: cast.Memory, id: str, mut out: Vec<cast.Action>) {
+        if id != "open" { out.push(cast.Action { id: "copy", title: "Copy", icon: "doc.on.doc" }) }
+    }
+
+    fn act(mut me: cast.Memory, id: str, action: str, mut out: cast.Reply) {
+        cast.copy(id)
+        out.toast = "Copied $id"
+    }
+}
+
+priv const ALL: str = "all"
+
+/// All of them, and the groups of `NAMES`.
+pub fn groups() -> Vec<cast.DropdownItem> {
+    [
+        cast.DropdownItem { id: ALL.clone(), title: "All Emoji" }
+        cast.DropdownItem { id: "Smileys", title: "Smileys", icon: "😀" }
+        cast.DropdownItem { id: "People", title: "People", icon: "👋" }
+        cast.DropdownItem { id: "Animals", title: "Animals and Nature", icon: "🐻" }
+        cast.DropdownItem { id: "Food", title: "Food and Drink", icon: "🍎" }
+        cast.DropdownItem { id: "Travel", title: "Travel and Places", icon: "🚀" }
+        cast.DropdownItem { id: "Activities", title: "Activities", icon: "⚽" }
+        cast.DropdownItem { id: "Objects", title: "Objects", icon: "💡" }
+        cast.DropdownItem { id: "Symbols", title: "Symbols", icon: "❤️" }
+        cast.DropdownItem { id: "Flags", title: "Flags", icon: "🏁" }
+    ]
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { cast.Mac, Fonts, Emoji } { cast.serve(state, op, input, mut out) }
+}

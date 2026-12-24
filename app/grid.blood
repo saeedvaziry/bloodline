@@ -1,0 +1,76 @@
+namespace bloodline
+
+/// How much of its share of the panel a cell leaves free on every side.
+priv const GAP: f64 = 4.0
+
+/// How many lines of a grid fit, with cells that are a little wider than high.
+pub fn grid_lines(width: f64, height: f64, columns: u64) -> u64 {
+    let ideal = width / std.num.max(columns, 1).to_f64() * 0.85
+    std.num.max((height / ideal + 0.5).to_u64(), 1)
+}
+
+/// How many lines a full panel shows.
+pub fn Panel.visible(p: Panel, l: List) -> u64 {
+    if l.columns == 0 { p.theme.rows } else { grid_lines(p.theme.width - PAD * 2.0, p.full_height(), l.columns) }
+}
+
+/// Of all rows of a full panel.
+priv fn Panel.full_height(p: Panel) -> f64 { p.theme.rows.to_f64() * p.theme.row_height }
+
+pub fn Panel.line_height(p: Panel, l: List) -> f64 { p.full_height() / p.visible(l).to_f64() }
+
+/// The cell at `position`, counted from the first one on the screen.
+pub fn cell_area(position: u64, columns: u64, width: f64, line_height: f64) -> Rect {
+    let cell = (width - PAD * 2.0) / columns.to_f64()
+    let x = PAD + (position % columns).to_f64() * cell
+    let y = (position / columns).to_f64() * line_height
+    Rect { x: x + GAP, y: y + GAP, width: cell - GAP * 2.0, height: line_height - GAP * 2.0 }
+}
+
+pub fn Panel.draw_grid(p: Panel, l: List) needs { Cocoa, cast.Mac } {
+    let width = Cocoa.bounds(p.list).width
+    let height = p.line_height(l)
+    for i in l.first..l.end(p.visible(l), 0) {
+        let position = i - l.first
+        let number: str = if l.is_numbered && position < 9 { "${position + 1}" } else { "" }
+        p.draw_cell(l.rows[i], cell_area(position, l.columns, width, height), i == l.selected, number)
+    }
+}
+
+priv fn Panel.draw_cell(p: Panel, row: Row, area: Rect, selected: bool, number: str) needs { Cocoa, cast.Mac } {
+    let strong = Cocoa.label_color(Cocoa.ns_color())
+    let icon = row.item.icon.clone()
+    let radius = p.inner_radius(area)
+    if is_web(icon) || is_picture(icon) {
+        if p.picture_of(icon) is .Some(picture) { draw_picture(picture, area, radius) } else { fill_plate(area, radius, strong) }
+        if selected {
+            // On top, because the picture covers the whole cell.
+            Cocoa.set_fill(p.bright_accent())
+            Cocoa.fill(ring(area, -2.0, 1.5, radius))
+        }
+    } else {
+        if selected { p.draw_glass(area) } else { fill_plate(area, radius, strong) }
+        draw_icon(icon, area, strong, area.height / 38.0)
+    }
+    if !number.is_empty() { draw_badge(number, area.x + 5.0, area.y + 5.0) }
+    if row.is_pinned {
+        let badge = Rect { x: area.x + area.width - 22.0, y: area.y + 4.0, width: 18.0, height: 18.0 }
+        draw_symbol("pin.circle.fill", badge, if is_web(icon) { Cocoa.white(Cocoa.ns_color()) } else { Cocoa.with_alpha(strong, 0.6) }, 13.0)
+    }
+}
+
+/// Behind a cell, so that it has a place of its own.
+priv fn fill_plate(area: Rect, radius: f64, color: cast.Id) needs { Cocoa } {
+    Cocoa.set_fill(Cocoa.with_alpha(color, 0.05))
+    Cocoa.fill(rounded(area, 0.0, radius))
+}
+
+/// A short text that can be read on any picture.
+priv fn draw_badge(text: str, x: f64, y: f64) needs { Cocoa, cast.Mac } {
+    let colors = Cocoa.ns_color()
+    let look = attributes(11.5, 0.23, Cocoa.white(colors))
+    let size = Cocoa.text_size(cast.ns(text), look)
+    Cocoa.set_fill(Cocoa.with_alpha(Cocoa.black(colors), 0.6))
+    Cocoa.fill(rounded(Rect { x, y, width: 18.0, height: 18.0 }, 0.0, 5.0))
+    Cocoa.draw_text(cast.ns(text), move centered(Rect { x, y, width: 18.0, height: 18.0 }, size), look)
+}

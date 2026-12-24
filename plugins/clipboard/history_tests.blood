@@ -1,0 +1,97 @@
+namespace clipboard
+
+priv fn memory(keep: str) -> cast.Memory {
+    let me = cast.Memory { pins: .Some([]) }
+    me.settings.insert("keep", keep.clone())
+    me
+}
+
+/// What there is after the app starts again.
+priv fn restarted(keep: str, pins: Option<Vec<str>>) -> cast.Memory needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let me = memory(keep)
+    me.pins = pins.clone()
+    load(mut me)
+    me
+}
+
+priv const DAY: i64 = 86_400
+
+test "the history survives a restart, but not for longer than the user wants" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty } {
+        let me = memory("7")
+        add_picture(mut me, picture(1))
+        add_text(mut me, "old \"text\"\n")
+        add_text(mut me, "new")
+        let path = me.items[0].id.clone()
+        me.items[0].score -= 8 * DAY
+        me.items[1].score -= 6 * DAY
+        assert save(me)
+        let longer = restarted("30", .Some([]))
+        assert longer.items.len() == 3 && longer.items[0].icon == path && longer.items[0].preview
+        assert longer.items[1].id == "old \"text\"\n" && longer.items[1].score == me.items[1].score
+        // A pinned picture is no longer in the history, but its file stays.
+        assert restarted("7", .Some([path.clone()])).items.len() == 2 && std.sys.Fs.exists(path)?
+        assert restarted("7", .Some([])).items.len() == 2 && !std.sys.Fs.exists(path)?
+        assert restarted("3", .Some([])).items.len() == 1
+    }
+}
+
+test "nothing is on disk if the user wants that, and nothing is deleted if the choice is not known" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty } {
+        let me = memory("7")
+        add_text(mut me, "hello")
+        me.items[0].score -= 100 * DAY
+        assert save(me)
+        me.settings = Map.new()
+        keep_up(mut me)
+        assert me.items.len() == 1 && restarted("", .None).items.len() == 1
+        me.settings.insert("keep", UNTIL_QUIT.clone())
+        keep_up(mut me)
+        add_text(mut me, "secret")
+        assert me.items.len() == 2 && !std.sys.Fs.exists(history_file())?
+        assert restarted("7", .Some([])).items.is_empty()
+    }
+}
+
+test "a new limit counts at once" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty } {
+        let me = memory("30")
+        add_text(mut me, "old")
+        add_text(mut me, "new")
+        me.items[0].score -= 2 * DAY
+        keep_up(mut me)
+        assert me.items.len() == 2
+        me.settings.insert("keep", "1")
+        keep_up(mut me)
+        assert me.items.len() == 1 && restarted("30", .Some([])).items.len() == 1
+    }
+}
+
+test "the oldest leave when it gets too big, and the newest never does" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty } {
+        let me = memory("7")
+        me.items = [cast.Item { id: "text $i", title: "" } for i in 0..1005]
+        shrink(mut me)
+        assert me.items.len() == 1000 && me.items[0].id == "text 5"
+        let big = "${folder()}/1-400000000.png"
+        me.items = [cast.Item { id: "small", title: "" }, cast.Item { id: big.clone(), title: "" }, cast.Item { id: "${folder()}/2-600000000.png", title: "" }]
+        shrink(mut me)
+        assert me.items.len() == 1
+    }
+}
+
+test "clearing leaves what is pinned" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Clipboard } {
+        let me = memory("7")
+        add_picture(mut me, picture(1))
+        add_text(mut me, "hello")
+        add_text(mut me, "pinned")
+        me.pins = .Some(["pinned"])
+        let sure = cast.Reply {}
+        cast.Plugin.run(mut me, "clear", mut sure)
+        assert me.items.len() == 3 && sure.items.len() == 1
+        cast.Plugin.run(mut me, sure.items[0].id.clone(), mut cast.Reply {})
+        assert me.items.len() == 1 && files() == 1 // The history itself.
+        assert restarted("7", .Some([])).items.len() == 1
+    }
+}

@@ -1,0 +1,322 @@
+namespace gif
+
+/// "gif happy cat" finds moving pictures. Enter copies one as a file, so that it keeps moving where it is pasted.
+/// Shows a grid with pictures from the web, and a dropdown to pick the site.
+layer Gif: cast.Plugin needs { cast.Mac, std.sys.Fs, std.sys.Env } {
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "GIF",
+            commands: [cast.Item { id: "open", title: "Search GIFs", subtitle: "gif", icon: "photo.stack" }],
+            keyword: "gif",
+            dropdown: [cast.DropdownItem { id: s.id.clone(), title: s.name.clone() } for s in sites()],
+            settings: [
+                cast.Setting {
+                    id: "enter",
+                    title: "Enter Copies",
+                    icon: "return",
+                    choices: [
+                        cast.DropdownItem { id: "gif", title: "A GIF File", icon: "photo" }
+                        cast.DropdownItem { id: "whatsapp", title: "A GIF for WhatsApp Web", icon: "message" }
+                    ],
+                }
+            ],
+        }
+    }
+
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        if !query.starts_with("gif ") { return }
+        let site = site_of(me.dropdown)
+        let key = key_of(site.id) ?? {
+            add_steps(site, "", mut out)
+            return
+        }
+        let wanted = "${site.id} ${query[4..].trim()}"
+        me.vars.insert("wanted", wanted.clone())
+        if (me.vars.lookup("failed") ?? "") == wanted {
+            let reason = me.vars.lookup("reason") ?? ""
+            if reason == BAD_KEY { add_steps(site, reason, mut out) } else { out.items.push(cast.Item { id: "again", title: reason, subtitle: "Try again", icon: "exclamationmark.triangle" }) }
+            return
+        }
+        let shown = me.vars.lookup("shown") ?? ""
+        if shown != wanted { out.fetch.push(cast.Fetch { id: wanted.clone(), url: address(site, key, query[4..].trim()) }) }
+        // Until the new ones are here, the old ones stay, but never those of another site.
+        if !shown.starts_with("${site.id} ") { return }
+        if me.items.is_empty() && shown == wanted {
+            out.items.push(cast.Item { id: "again", title: "${site.name} has no GIF for this", icon: "questionmark.circle" })
+            return
+        }
+        out.columns = 4
+        out.items = me.items.clone()
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        match id {
+            "open" => out.query = .Some("gif ")
+            "site" => { let _ = cast.open(site_of(me.dropdown).page) }
+            "key" => {
+                out.then = .Search
+                let key = cast.clipboard() ?? ""
+                if !is_key(key.trim()) {
+                    out.toast = "There is no key on the clipboard"
+                    return
+                }
+                save_key(me.dropdown, key.trim()) catch {
+                    std.sys.IoError { .. } => {
+                        out.toast = "Could not save the key"
+                        return
+                    }
+                }
+                let _ = me.vars.remove("failed")
+            }
+            "again" => {
+                let _ = me.vars.remove("failed")
+                let _ = me.vars.remove("shown")
+                out.then = .Search
+            }
+            _ => {
+                copy_from_web(id, prefers_video(me), mut out)
+            }
+        }
+    }
+
+    fn actions(mut me: cast.Memory, id: str, mut out: Vec<cast.Action>) {
+        if !id.starts_with("https://") { return }
+        let is_video = prefers_video(me)
+        if is_video {
+            out.push(cast.Action { id: "gif", title: "Copy as GIF", icon: "photo" })
+        } else if !video_of(id).is_empty() {
+            out.push(cast.Action { id: "video", title: "Copy for WhatsApp Web", icon: "message" })
+        }
+        out.push(cast.Action { id: "link", title: "Copy Link", icon: "link" })
+    }
+
+    fn act(mut me: cast.Memory, id: str, action: str, mut out: cast.Reply) {
+        match action {
+            "gif" => copy_from_web(id, false, mut out)
+            "video" => copy_from_web(id, true, mut out)
+            _ => {
+                cast.copy(gif_of(id))
+                out.toast = "Copied"
+            }
+        }
+    }
+
+    fn fetched(mut me: cast.Memory, id: str, got: cast.Fetched, mut out: cast.Reply) {
+        if id.starts_with("gif ") || id.starts_with("mp4 ") {
+            let title = "gif"
+            for item in me.items { if item.id == id[4..] { title = item.title.clone() } }
+            if got.status == 200 && copy_as(got.file, file_name(title), id.starts_with("mp4 ")) {
+                out.toast = if id.starts_with("mp4 ") { "Copied for WhatsApp Web" } else { "Copied" }
+                out.then = .Hide
+            } else {
+                out.toast = "Could not get it"
+            }
+            return
+        }
+        if id != (me.vars.lookup("wanted") ?? "") { return } // Something else was typed since.
+        let site = site_of(me.dropdown)
+        let reason = problem(site, got.status)
+        if reason.is_empty() {
+            if read(site.id, got.text() ?? "") is .Some(items) {
+                me.items = items.clone()
+                me.vars.insert("shown", id.clone())
+            } else {
+                reason = "Could not read the answer of ${site.name}"
+            }
+        }
+        if !reason.is_empty() {
+            me.vars.insert("failed", id.clone())
+            me.vars.insert("reason", reason)
+        }
+        out.then = .Search
+    }
+}
+
+pub struct Site { id: str, name: str, page: str }
+
+/// Tenor is not here, because Google closed it to other apps in June 2026.
+pub fn sites() -> Vec<Site> {
+    [
+        Site { id: "giphy", name: "GIPHY", page: "https://developers.giphy.com/dashboard/" }
+        Site { id: "klipy", name: "KLIPY", page: "https://partner.klipy.com/" }
+    ]
+}
+
+priv fn site_of(id: str) -> Site {
+    for s in sites() { if s.id == id { return s.clone() } }
+    sites()[0].clone()
+}
+
+priv const BAD_KEY: str = "bad key"
+
+/// What to say about an answer. Empty if it is fine.
+pub fn problem(site: Site, status: i64) -> str {
+    match status {
+        200 => ""
+        0 => "No connection to ${site.name}"
+        // KLIPY says 404 to a wrong key.
+        401 | 403 | 404 => BAD_KEY.clone()
+        429 => "${site.name} allows no more searches with your key for now"
+        _ => "${site.name} does not work right now ($status)"
+    }
+}
+
+/// How to get a key, in place of GIFs.
+priv fn add_steps(site: Site, reason: str, mut out: cast.Reply) {
+    let title: str = if reason == BAD_KEY { "${site.name} did not take the key. Get another one" } else { "Get a free key from ${site.name}" }
+    out.items.push(cast.Item { id: "site", title, subtitle: "1. Opens the site", icon: "key", score: 2 })
+    out.items.push(cast.Item { id: "key", title: "Use the key on the clipboard", subtitle: "2. After you copied it", icon: "doc.on.clipboard", score: 1 })
+}
+
+/// What to ask the site for: a search, or what is popular if there are no words.
+pub fn address(site: Site, key: str, words: str) -> str {
+    let short = words[..words.floor_char_boundary(std.num.min(words.len(), 50))]
+    let what = if words.is_empty() { "trending" } else { "search" }
+    let url: str = if site.id == "klipy" {
+        "https://api.klipy.com/api/v1/$key/gifs/$what?per_page=48&content_filter=medium&format_filter=gif,mp4"
+    } else {
+        "https://api.giphy.com/v1/gifs/$what?api_key=$key&limit=48&rating=pg-13&fields=id,title,images.fixed_width,images.downsized_medium,images.original"
+    }
+    if !words.is_empty() {
+        url.push("&q=")
+        std.enc.push_percent(mut url, short, .Component)
+    }
+    url
+}
+
+/// The GIFs in an answer: `id` has what to copy, and `icon` is a small one. `.None` if it is something else.
+pub fn read(site: str, text: str) -> Option<Vec<cast.Item>> {
+    try {
+        let all = std.json.Cursor.new(std.bytes.of_str(text)).field("data")?
+        if site == "klipy" { all = all.field("data")? }
+        let items: Vec<cast.Item> = []
+        while all.next_elem()? is .Some(one) {
+            // An advertisement, or a GIF without one of the sizes.
+            let addresses = addresses_in(site, one) ?? continue
+            let title = (one.opt_str("title")? ?? "").trim().clone()
+            items.push(cast.Item {
+                id: "${addresses.large} ${video_in(site, one) ?? ""}".trim().clone(), title: if title.is_empty() { "GIF" } else { title }, icon: addresses.small.clone(),
+                score: 1000 - items.len().to_i64(),
+            })
+        }
+        .Some(items)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+}
+
+priv struct Addresses { small: str, large: str }
+
+priv fn addresses_in(site: str, one: std.json.Cursor) -> Addresses fails { std.json.Bad } {
+    if site == "klipy" {
+        let file = one.field("file")?
+        return Addresses { small: file.field("sm")?.field("gif")?.field("url")?.as_str()?, large: file.field("md")?.field("gif")?.field("url")?.as_str()? }
+    }
+    let images = one.field("images")?
+    Addresses { small: images.field("fixed_width")?.field("url")?.as_str()?, large: images.field("downsized_medium")?.field("url")?.as_str()? }
+}
+
+/// The same as a video, for WhatsApp Web, which makes a still picture of every GIF file.
+priv fn video_in(site: str, one: std.json.Cursor) -> str fails { std.json.Bad } {
+    if site == "klipy" { return one.field("file")?.field("md")?.field("mp4")?.field("url")?.as_str()? }
+    one.field("images")?.field("original")?.field("mp4")?.as_str()?
+}
+
+/// An `id` is the address of the GIF, and after a space the one of the video if there is one. So a pinned GIF has both.
+pub fn gif_of(id: str) -> str { id.split(" ")[0].clone() }
+
+pub fn video_of(id: str) -> str {
+    let parts = id.split(" ")
+    if parts.len() > 1 && parts[1].starts_with("https://") { parts[1].clone() } else { "" }
+}
+
+/// Gets the GIF or its video, and `fetched` copies it. The GIF if there is no video. The panel closes when it is copied.
+priv fn copy_from_web(id: str, is_video: bool, mut out: cast.Reply) {
+    let video = video_of(id)
+    out.fetch.push(if is_video && !video.is_empty() {
+        cast.Fetch { id: "mp4 $id", url: video }
+    } else {
+        cast.Fetch { id: "gif $id", url: gif_of(id) }
+    })
+    out.then = .Stay
+}
+
+priv fn prefers_video(me: cast.Memory) -> bool { me.setting("enter") == "whatsapp" }
+
+/// WhatsApp Web looks for the mark of `as_loop` only in what seems to be a sound file, and then finds out that it is a video. As an
+/// `.mp4` it would be a video that waits for a click.
+///
+/// Copies the file under a name that says what it is, because some apps show that. There is only ever one.
+priv fn copy_as(file: str, name: str, is_video: bool) -> bool needs { cast.Mac, std.sys.Fs, std.sys.Env } {
+    let folder = "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/bloodline-gif"
+    try {
+        if std.sys.Fs.exists(folder)? { std.sys.Fs.remove_tree(folder)? }
+        std.sys.Fs.make_dir_all(folder)?
+        let data = std.sys.Fs.read(file)?
+        let path = "$folder/$name.gif"
+        if is_video {
+            path = "$folder/$name.mp4"
+            if as_loop(data) is .Some(looped) {
+                data = looped
+                path = "$folder/$name.m4a"
+            }
+        }
+        std.sys.Fs.write(path, data)?
+        cast.copy_file(path)
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// "Happy Cat!" is "happy-cat".
+pub fn file_name(title: str) -> str {
+    let name = ""
+    for b in std.bytes.of_str(title.lower()) {
+        if name.len() >= 40 { break }
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') {
+            name.push_byte(b)
+        } else if !name.is_empty() && !name.ends_with("-") {
+            name.push("-")
+        }
+    }
+    if name.ends_with("-") { name = name[..name.len() - 1].clone() }
+    if name.is_empty() { "gif" } else { name }
+}
+
+// The keys
+
+@derive(std.Json)
+priv struct Key { site: str, key: str }
+
+priv fn keys_file() -> str needs { std.sys.Env } { "${cast.data_folder("gif")}/keys.json" }
+
+priv fn keys() -> Vec<Key> needs { std.sys.Fs, std.sys.Env } {
+    let text = std.sys.Fs.read_text(keys_file()) ?? return []
+    std.json.decode<Vec<Key>>(text) ?? []
+}
+
+pub fn key_of(site: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    for k in keys() { if k.site == site { return .Some(k.key.clone()) } }
+    .None
+}
+
+pub fn save_key(site: str, key: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let all = keys()
+    all.retain { k => k.site != site }
+    all.push(Key { site: site.clone(), key: key.clone() })
+    std.sys.Fs.make_dir_all(cast.data_folder("gif"))?
+    cast.write_private(keys_file(), std.bytes.of_str(std.json.encode(all)))?
+}
+
+/// Whether a copied text can be a key. It ends up in an address, so nothing else may.
+pub fn is_key(text: str) -> bool {
+    for b in std.bytes.of_str(text) {
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_') { return false }
+    }
+    text.len() >= 16 && text.len() <= 128
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Host, cast.Mac, Gif } { cast.serve(state, op, input, mut out) }
+}

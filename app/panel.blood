@@ -1,0 +1,551 @@
+namespace bloodline
+
+/// The window: a search field with the list under it.
+pub struct Panel {
+    window: cast.Id
+    box: cast.Id
+    /// On top of the glass, with its edge. Lets clicks through.
+    frame: cast.Id
+    field: cast.Id
+    list: cast.Id
+    /// The dropdown, on top of the list. Hidden if there is none.
+    menu: cast.Id
+    theme: cast.Theme
+    /// What the panel is made of. `.None` before macOS 26.
+    glass: Option<cast.Id> = .None
+    /// Pictures that were drawn before, by size and path. `.None` for files that are no pictures.
+    pictures: Map<str, Option<cast.Id>> = Map.new()
+    /// Pictures from the web, by address.
+    moving: Map<str, Moving> = Map.new()
+}
+
+/// The line under the rows. `note` is at the left, and `hints` are at the right.
+pub struct Foot { note: str = "", hints: Vec<Hint> = [] }
+
+/// What a key does.
+pub struct Hint { label: str, caps: Vec<str> }
+
+priv const INPUT_HEIGHT: f64 = 60.0
+pub const PAD: f64 = 8.0
+priv const ICON: f64 = 26.0
+priv const BAR_WIDTH: f64 = 96.0
+priv const BAR_HEIGHT: f64 = 6.0
+priv const CAP: f64 = 20.0
+/// Of the line under the rows that says what the keys do.
+priv const FOOT: f64 = 38.0
+/// How wide the list is when there is a preview next to it.
+priv const LIST_WIDTH: f64 = 280.0
+/// How long the line next to the list takes to appear.
+priv const LINE_FADE: f64 = 72.0
+/// The most pixels that pictures are kept with, for a row and for the preview.
+priv const SMALL: i32 = 160
+priv const LARGE: i32 = 900
+/// How solid the color of the selected row is. Lower shows more of the panel through it.
+priv const SOLIDITY: f64 = 0.22
+
+pub fn Panel.new(classes: Classes, delegate: cast.Id) -> Panel needs { Cocoa, cast.Mac } {
+    let window = floating_panel(classes.panel)
+    let field = make(Cocoa.ns_text_field())
+    Cocoa.set_bordered(field, false)
+    Cocoa.set_draws_background(field, false)
+    Cocoa.set_focus_ring(field, 1) // None.
+    Cocoa.set_single_line(Cocoa.cell(field), true)
+    Cocoa.set_scrollable(Cocoa.cell(field), true)
+    Cocoa.set_delegate(field, delegate)
+    Cocoa.set_delegate(window, delegate)
+    let list = make(classes.list)
+    let box = make(classes.box)
+    let frame = make(classes.frame)
+    let menu = make(classes.menu)
+    Cocoa.add_subview(box, field)
+    Cocoa.add_subview(box, list)
+    Cocoa.add_subview(box, menu)
+    Cocoa.set_hidden(menu, true)
+    let p = Panel { window, box, frame, field, list, menu, theme: cast.Theme {} }
+    p.set_theme(cast.Theme {})
+    p
+}
+
+pub fn Panel.set_theme(mut p: Panel, move theme: cast.Theme) needs { Cocoa, cast.Mac } {
+    p.theme = theme
+    p.theme.rows = std.num.clamp(p.theme.rows, 1, 30)
+    p.theme.row_height = std.num.max(p.theme.row_height, 20.0)
+    Cocoa.set_font(p.field, Cocoa.system_font(Cocoa.ns_font(), p.theme.input_size, 0.0))
+    Cocoa.set_placeholder(p.field, cast.ns(p.theme.placeholder))
+    p.glass = set_glass(p.window, p.box, p.theme.radius)
+    if p.glass is .Some(glass) { tint_glass(glass) }
+    let root = Cocoa.content(p.window)
+    let area = Cocoa.bounds(root)
+    let around = MARGIN - EDGE
+    Cocoa.set_frame(p.frame, move Rect { x: around, y: around, width: area.width - around * 2.0, height: area.height - around * 2.0 })
+    Cocoa.set_resizing(p.frame, FILL)
+    Cocoa.add_subview(root, p.frame)
+    p.color_editor()
+}
+
+/// The cursor and the selected text, which are in the system accent color by default.
+priv fn Panel.color_editor(p: Panel) needs { Cocoa, cast.Mac } {
+    let editor = Cocoa.editor(p.field) ?? return
+    // Lighter, because a thin line in a deep color is hard to find on dark glass.
+    let cursor = Cocoa.blended(p.accent(), 0.35, Cocoa.white(Cocoa.ns_color())) ?? p.accent()
+    Cocoa.set_cursor_color(editor, cursor)
+    let look = Cocoa.dictionary(Cocoa.ns_dictionary())
+    Cocoa.put(look, Cocoa.with_alpha(p.accent(), 0.45), cast.ns("NSBackgroundColor"))
+    Cocoa.set_selection_look(editor, look)
+}
+
+pub fn Panel.is_visible(p: Panel) -> bool needs { Cocoa } { Cocoa.is_visible(p.window) }
+
+pub fn Panel.query(p: Panel) -> str needs { Cocoa, cast.Mac } { cast.text_of(Cocoa.text(p.field)) }
+
+pub fn Panel.set_query(p: Panel, text: str) needs { Cocoa, cast.Mac } {
+    Cocoa.set_text(p.field, cast.ns(text))
+    p.put_cursor_last()
+}
+
+pub fn Panel.show(p: Panel) needs { Cocoa, cast.Mac } {
+    if p.is_visible() { return }
+    if p.glass is .Some(glass) { tint_glass(glass) }
+    Cocoa.show(p.window, .None)
+    let _ = Cocoa.focus(p.window, p.field)
+    p.color_editor()
+    p.put_cursor_last()
+}
+
+/// Focus and new text select everything, and the next key would replace it.
+priv fn Panel.put_cursor_last(p: Panel) needs { Cocoa } {
+    if Cocoa.editor(p.field) is .Some(editor) { Cocoa.move_to_end(editor, .None) }
+}
+
+pub fn Panel.hide(p: Panel) needs { Cocoa } { Cocoa.order_out(p.window, .None) }
+
+/// The gray text in the empty search field.
+pub fn Panel.set_placeholder(p: Panel, text: str) needs { Cocoa, cast.Mac } { Cocoa.set_placeholder(p.field, cast.ns(text)) }
+
+/// Fits the window to the list. The search field stays where it is.
+pub fn Panel.layout(p: Panel, l: List, has_foot: bool, menu: Option<Menu>) needs { Cocoa, cast.Mac } {
+    let area = active_area()
+    // A preview needs the room, also next to a short list.
+    let lines = if l.has_pane { p.theme.rows } else { l.on_screen(p.visible(l)) }
+    let list_height = if lines == 0 { 0.0 } else { lines.to_f64() * p.line_height(l) + PAD }
+    if has_foot { list_height += FOOT }
+    if menu is .Some(m) { list_height = std.num.max(list_height, m.reach() - INPUT_HEIGHT) }
+    let height = INPUT_HEIGHT + list_height
+    let width = std.num.min(p.theme.width, area.width)
+    let top = area.y + area.height * 0.80
+    place(p.window, Rect { x: area.x + (area.width - width) / 2.0, y: top - height, width, height })
+    let field_height = p.theme.input_size * 1.35
+    let button: f64 = 0.0
+    if menu is .Some(m) {
+        button = m.button_width()
+        Cocoa.set_frame(p.menu, move m.area(width))
+        Cocoa.redraw(p.menu, true)
+    }
+    Cocoa.set_hidden(p.menu, menu.is_none())
+    Cocoa.set_frame(p.field, move Rect { x: 20.0, y: (INPUT_HEIGHT - field_height) / 2.0, width: width - 40.0 - button, height: field_height })
+    Cocoa.set_frame(p.list, move Rect { x: 0.0, y: INPUT_HEIGHT, width, height: list_height })
+    Cocoa.redraw(p.frame, true)
+    Cocoa.redraw(p.list, true)
+}
+
+/// The row at a click, counted from the first one on screen. `.None` in the preview.
+pub fn Panel.row_at(p: Panel, l: List, event: cast.Id) -> Option<u64> needs { Cocoa } {
+    let point = Cocoa.convert(p.list, move Cocoa.location(event), .None)
+    if l.has_pane && point.x > LIST_WIDTH { return .None }
+    let line = (std.num.max(point.y, 0.0) / p.line_height(l)).to_u64()
+    if line >= l.on_screen(p.visible(l)) { return .None }
+    let cell = (Cocoa.bounds(p.list).width - PAD * 2.0) / l.across().to_f64()
+    let column = if l.columns == 0 { 0 } else { std.num.min((std.num.max(point.x - PAD, 0.0) / cell).to_u64(), l.columns - 1) }
+    let position = line * l.across() + column
+    if l.first + position < l.rows.len() { .Some(position) } else { .None }
+}
+
+/// Loads the pictures that the next `draw` needs, but not many at once, because big ones take a while.
+/// False if some are still missing.
+pub fn Panel.load_pictures(mut p: Panel, l: List, preview: cast.Preview) -> bool needs { Cocoa, cast.Mac } {
+    let wanted: Vec<str> = []
+    if l.has_pane && is_picture(preview.image) { wanted.push(picture_key(preview.image, LARGE)) }
+    for i in l.first..l.end(p.visible(l), 0) {
+        if is_picture(l.rows[i].item.icon) { wanted.push(picture_key(l.rows[i].item.icon, SMALL)) }
+    }
+    wanted.retain { key => !p.pictures.contains(key) }
+    if p.pictures.len() > 60 { p.forget_pictures() }
+    let count: u64 = 0
+    for key in wanted {
+        if count == 2 { return false }
+        count += 1
+        let size = if key.starts_with("$LARGE ") { LARGE } else { SMALL }
+        let path = key[key.find("/") ?? 0..].clone()
+        p.pictures.insert(key.clone(), load_picture(path, size))
+    }
+    true
+}
+
+pub fn Panel.forget_pictures(mut p: Panel) needs { cast.Mac } {
+    for key in p.pictures.keys() {
+        let found = p.pictures.lookup(key) ?? .None
+        if found is .Some(picture) { cast.Mac.release(picture) }
+    }
+    p.pictures = Map.new()
+    for address in p.moving.keys() { p.release_moving(address) }
+    p.moving = Map.new()
+}
+
+/// A picture that is loaded, for a row or a cell.
+pub fn Panel.picture_of(p: Panel, icon: str) -> Option<cast.Id> {
+    if is_web(icon) { return (p.moving.lookup(icon) ?? return .None).bitmap }
+    p.pictures.lookup(picture_key(icon, SMALL)) ?? .None
+}
+
+priv fn picture_key(path: str, pixels: i32) -> str { "$pixels $path" }
+
+pub fn Panel.draw(p: Panel, l: List, foot: Option<Foot>, preview: cast.Preview) needs { Cocoa, cast.Mac } {
+    if foot is .Some(f) { p.draw_foot(f) }
+    if l.columns > 0 {
+        p.draw_grid(l)
+        return
+    }
+    let width = if l.has_pane { LIST_WIDTH } else { Cocoa.bounds(p.list).width }
+    for i in 0..l.on_screen(p.theme.rows) {
+        let at = l.first + i
+        if at >= l.rows.len() { break }
+        let row = l.rows[at].clone()
+        if l.is_numbered && i < 9 { row.caps = ["⌘", "${i + 1}"] }
+        if l.has_pane { row.item.subtitle = "" } // The title needs the room.
+        p.draw_row(row, i, at == l.selected, width)
+    }
+    if l.has_pane && l.selected < l.rows.len() { p.draw_pane(l.rows[l.selected].item, preview) }
+}
+
+/// The preview of the selected row, right of the list.
+priv fn Panel.draw_pane(p: Panel, item: cast.Item, preview: cast.Preview) needs { Cocoa, cast.Mac } {
+    let all = Cocoa.bounds(p.list)
+    let strong = Cocoa.label_color(Cocoa.ns_color())
+    // It has no hard edge at the top, where nothing else ends.
+    let line = Cocoa.with_alpha(strong, 0.09)
+    let fade = std.num.min(LINE_FADE, all.height - FOOT)
+    fill_down(rounded(Rect { x: LIST_WIDTH, y: 0.0, width: 1.0, height: fade }, 0.0, 0.0), Cocoa.with_alpha(strong, 0.0), line)
+    Cocoa.set_fill(line)
+    Cocoa.fill(rounded(Rect { x: LIST_WIDTH, y: fade, width: 1.0, height: all.height - FOOT - fade }, 0.0, 0.0))
+    let left = LIST_WIDTH + 18.0
+    let width = all.width - left - 22.0
+    let bottom = all.height - FOOT - 8.0
+
+    let look = attributes(12.0, 0.0, Cocoa.with_alpha(strong, 0.6))
+    let value_look = attributes(12.0, 0.0, strong)
+    for i in 0..preview.details.len() {
+        let detail = preview.details[preview.details.len() - 1 - i].clone()
+        bottom -= 22.0
+        let label = cast.ns(detail.label)
+        let value = cast.ns(detail.value)
+        let label_size = Cocoa.text_size(label, look)
+        let value_width = std.num.min(Cocoa.text_size(value, value_look).width.ceil(), width - label_size.width - 12.0)
+        Cocoa.draw_text(label, move Rect { x: left, y: bottom + 3.0, width: label_size.width.ceil(), height: label_size.height }, look)
+        Cocoa.draw_text(value, move Rect { x: left + width - value_width, y: bottom + 3.0, width: value_width, height: label_size.height }, value_look)
+    }
+    if !preview.details.is_empty() { bottom -= 10.0 }
+
+    let area = Rect { x: left, y: 8.0, width, height: bottom - 8.0 }
+    if area.height < 20.0 { return }
+    if is_picture(preview.image) {
+        let found = p.pictures.lookup(picture_key(preview.image, LARGE)) ?? .None
+        if found is .Some(picture) { draw_picture(picture, centered(area, fitted(Cocoa.image_size(picture), area)), 8.0) }
+    } else if !preview.text.is_empty() {
+        // Long texts take long to lay out, and no more than this fits.
+        let text = preview.text[..preview.text.floor_char_boundary(std.num.min(preview.text.len(), 4000))].clone()
+        // Wraps at the width, and ends in "…" where the room ends.
+        Cocoa.draw_long_text(cast.ns(text), move area, 1 | 32, wrapped(12.5, strong), .None)
+    } else {
+        draw_icon(item.icon, Rect { x: left, y: area.y + area.height / 2.0 - 13.0, width, height: ICON }, Cocoa.with_alpha(strong, 0.4), 1.0)
+    }
+}
+
+/// Fills `area` with the middle of `picture`, with round corners.
+pub fn draw_picture(picture: cast.Id, area: Rect, radius: f64) needs { Cocoa, cast.Mac } {
+    let size = Cocoa.image_size(picture)
+    if size.width <= 0.0 || size.height <= 0.0 { return }
+    let scale = std.num.max(area.width / size.width, area.height / size.height)
+    let whole = centered(area, Size { width: size.width * scale, height: size.height * scale })
+    let context = Cocoa.ns_context()
+    Cocoa.save_graphics(context)
+    Cocoa.clip(rounded(area, 0.0, std.num.min(radius, std.num.min(area.width, area.height) / 4.0)))
+    Cocoa.draw_image(picture, move whole, move Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }, 2, 1.0, true, .None)
+    Cocoa.restore_graphics(context)
+}
+
+/// `size` made small enough for `area`, in the same shape.
+pub fn fitted(size: Size, area: Rect) -> Size {
+    if size.width <= 0.0 || size.height <= 0.0 { return Size { width: 0.0, height: 0.0 } }
+    let scale = std.num.min(std.num.min(area.width / size.width, area.height / size.height), 1.0)
+    Size { width: size.width * scale, height: size.height * scale }
+}
+
+priv fn wrapped(size: f64, color: cast.Id) -> cast.Id needs { Cocoa, cast.Mac } {
+    let all = Cocoa.dictionary(Cocoa.ns_dictionary())
+    Cocoa.put(all, Cocoa.system_font(Cocoa.ns_font(), size, 0.0), cast.ns("NSFont"))
+    Cocoa.put(all, color, cast.ns("NSColor"))
+    all
+}
+
+priv fn Panel.draw_foot(p: Panel, foot: Foot) needs { Cocoa, cast.Mac } {
+    let all = Cocoa.bounds(p.list)
+    let top = all.height - FOOT
+    let strong = Cocoa.label_color(Cocoa.ns_color())
+    let weak = Cocoa.with_alpha(strong, 0.65)
+    Cocoa.set_fill(Cocoa.with_alpha(strong, 0.09))
+    Cocoa.fill(rounded(Rect { x: 0.0, y: top, width: all.width, height: 1.0 }, 0.0, 0.0))
+    let middle = top + FOOT / 2.0
+    let look = attributes(12.0, 0.0, weak)
+    let right = all.width - 22.0
+    for i in 0..foot.hints.len() {
+        let hint = foot.hints[foot.hints.len() - 1 - i].clone()
+        right = draw_caps(hint.caps, right, middle, strong) - 7.0
+        let label = cast.ns(hint.label)
+        let size = Cocoa.text_size(label, look)
+        right -= size.width.ceil()
+        Cocoa.draw_text(label, move Rect { x: right, y: middle - size.height / 2.0, width: size.width.ceil(), height: size.height }, look)
+        right -= 18.0
+    }
+    let note = cast.ns(foot.note)
+    let height = Cocoa.text_size(note, look).height
+    Cocoa.draw_text(note, move Rect { x: 22.0, y: middle - height / 2.0, width: std.num.max(right - 22.0, 0.0), height }, look)
+}
+
+/// Draws key caps that end at `right`, and returns where they start.
+priv fn draw_caps(caps: Vec<str>, right: f64, middle: f64, color: cast.Id) -> f64 needs { Cocoa, cast.Mac } {
+    let left = right
+    for i in 0..caps.len() {
+        left = draw_tag(caps[caps.len() - 1 - i], left, middle, color) - 3.0
+    }
+    if caps.is_empty() { right } else { left + 3.0 }
+}
+
+/// Draws a short text on a small plate that ends at `right`, and returns where the plate starts.
+priv fn draw_tag(text: str, right: f64, middle: f64, color: cast.Id) -> f64 needs { Cocoa, cast.Mac } {
+    let look = attributes(11.5, 0.23, Cocoa.with_alpha(color, 0.8))
+    let size = Cocoa.text_size(cast.ns(text), look)
+    let width = tag_width(size.width)
+    let left = right - width
+    Cocoa.set_fill(Cocoa.with_alpha(color, 0.1))
+    Cocoa.fill(rounded(Rect { x: left, y: middle - CAP / 2.0, width, height: CAP }, 0.0, 5.0))
+    Cocoa.draw_text(cast.ns(text), move Rect {
+        x: left + (width - size.width.ceil()) / 2.0, y: middle - size.height / 2.0, width: size.width.ceil(), height: size.height,
+    }, look)
+    left
+}
+
+priv fn tag_width(text: f64) -> f64 { std.num.max(text.ceil() + 11.0, CAP) }
+
+priv fn Panel.draw_row(p: Panel, row: Row, position: u64, selected: bool, width: f64) needs { Cocoa, cast.Mac } {
+    let item = row.item.clone()
+    let colors = Cocoa.ns_color()
+    let height = p.theme.row_height
+    let y = position.to_f64() * height
+    if selected { p.draw_glass(Rect { x: PAD, y, width: width - PAD * 2.0, height }) }
+    let strong = Cocoa.label_color(colors)
+    let weak = if selected { Cocoa.with_alpha(strong, 0.7) } else { Cocoa.secondary(colors) }
+
+    let icon_area = Rect { x: 20.0, y: y + (height - ICON) / 2.0, width: ICON, height: ICON }
+    if is_picture(item.icon) || is_web(item.icon) {
+        if p.picture_of(item.icon) is .Some(picture) { draw_picture(picture, icon_area, 5.0) }
+    } else {
+        draw_icon(item.icon, icon_area, strong, 1.0)
+    }
+
+    let right = width - 22.0
+    if row.is_pinned {
+        draw_symbol("pin.fill", Rect { x: right - 12.0, y: y + (height - 12.0) / 2.0, width: 12.0, height: 12.0 }, weak, 11.0)
+        right -= 22.0
+    }
+    if !row.caps.is_empty() { right = draw_caps(row.caps, right, y + height / 2.0, strong) - 12.0 }
+    if item.progress is .Some(done) {
+        right -= BAR_WIDTH
+        p.draw_bar(done, Rect { x: right, y: y + (height - BAR_HEIGHT) / 2.0, width: BAR_WIDTH, height: BAR_HEIGHT }, strong)
+        right -= 12.0
+    }
+
+    let small = attributes(p.theme.text_size - 1.0, 0.0, weak)
+    let subtitle = cast.ns(item.subtitle)
+    let subtitle_size = Cocoa.text_size(subtitle, small)
+    let subtitle_width = std.num.min(subtitle_size.width.ceil(), width / 3.0)
+    Cocoa.draw_text(subtitle, move Rect {
+        x: right - subtitle_width, y: y + (height - subtitle_size.height) / 2.0,
+        width: subtitle_width, height: subtitle_size.height,
+    }, small)
+
+    let large = attributes(p.theme.text_size, 0.23, strong) // Medium.
+    let title = cast.ns(item.title)
+    let size = Cocoa.text_size(title, large)
+    let room = right - 58.0 - 14.0 - subtitle_width
+    let alias_width: f64 = 0.0
+    if !row.alias.is_empty() {
+        alias_width = tag_width(Cocoa.text_size(cast.ns(row.alias), attributes(11.5, 0.23, strong)).width)
+        room -= alias_width + 9.0
+    }
+    let title_width = std.num.min(size.width.ceil(), std.num.max(room, 0.0))
+    Cocoa.draw_text(title, move Rect { x: 58.0, y: y + (height - size.height) / 2.0, width: title_width, height: size.height }, large)
+    if alias_width > 0.0 { let _ = draw_tag(row.alias, 58.0 + title_width + 9.0 + alias_width, y + height / 2.0, strong) }
+}
+
+/// A bar with round ends that is `done` full, from 0.0 to 1.0.
+priv fn Panel.draw_bar(p: Panel, done: f64, area: Rect, color: cast.Id) needs { Cocoa, cast.Mac } {
+    Cocoa.set_fill(Cocoa.with_alpha(color, 0.15))
+    Cocoa.fill(rounded(area, 0.0, area.height / 2.0))
+    let width = filled(done, area.width, area.height)
+    if width == 0.0 { return }
+    Cocoa.set_fill(p.bright_accent())
+    Cocoa.fill(rounded(Rect { width, ..area }, 0.0, area.height / 2.0))
+}
+
+/// How wide the full part of a bar is. Never narrower than its round ends, unless it is empty.
+pub fn filled(done: f64, width: f64, height: f64) -> f64 {
+    // Not a number is not above 0 either.
+    if !(done > 0.0) { return 0.0 }
+    std.num.max(std.num.min(done, 1.0) * width, height)
+}
+
+/// Lighter in dark mode, for the same reason as the cursor.
+pub fn Panel.bright_accent(p: Panel) -> cast.Id needs { Cocoa, cast.Mac } {
+    if is_dark() { Cocoa.blended(p.accent(), 0.35, Cocoa.white(Cocoa.ns_color())) ?? p.accent() } else { p.accent() }
+}
+
+/// The corners inside the window follow the ones of the window.
+pub fn Panel.inner_radius(p: Panel, area: Rect) -> f64 { std.num.clamp(p.theme.radius - PAD, 4.0, area.height / 2.0) }
+
+/// A drop of colored glass behind the selected row, with a rim that catches the light.
+pub fn Panel.draw_glass(p: Panel, area: Rect) needs { Cocoa, cast.Mac } {
+    let colors = Cocoa.ns_color()
+    let white = Cocoa.white(colors)
+    let radius = p.inner_radius(area)
+    let color = p.accent()
+    if is_dark() {
+        let bottom = Cocoa.blended(color, 0.22, Cocoa.black(colors)) ?? color
+        fill_down(rounded(area, 0.0, radius), Cocoa.with_alpha(color, SOLIDITY), Cocoa.with_alpha(bottom, SOLIDITY))
+        fill_down(ring(area, 0.0, 1.0, radius), Cocoa.with_alpha(white, 0.32), Cocoa.with_alpha(white, 0.08))
+        return
+    }
+    // Flat: a rim or a shadow looks heavy on a pale panel.
+    Cocoa.set_fill(Cocoa.with_alpha(color, 0.15))
+    Cocoa.fill(rounded(area, 0.0, radius))
+}
+
+/// A thin line around the panel in light mode, or it has no edge on a white window. Dark glass has
+/// enough of one by itself.
+pub fn Panel.draw_frame(p: Panel) needs { Cocoa, cast.Mac } {
+    if is_dark() { return }
+    let all = Cocoa.bounds(p.frame)
+    let glass = Rect { x: EDGE, y: EDGE, width: all.width - EDGE * 2.0, height: all.height - EDGE * 2.0 }
+    Cocoa.set_fill(Cocoa.with_alpha(Cocoa.black(Cocoa.ns_color()), 0.08))
+    Cocoa.fill(ring(glass, -0.5, 0.0, p.theme.radius))
+}
+
+/// How far the view with the edge reaches past the glass, which would cut the line off at the corners.
+priv const EDGE: f64 = 2.0
+
+priv const EVEN_ODD: u64 = 1
+
+/// `area` with round corners, `inset` smaller on every side.
+pub fn rounded(area: Rect, inset: f64, radius: f64) -> cast.Id needs { Cocoa } {
+    let inside = Rect { x: area.x + inset, y: area.y + inset, width: area.width - inset * 2.0, height: area.height - inset * 2.0 }
+    Cocoa.rounded_rect(Cocoa.ns_path(), move inside, radius - inset, radius - inset)
+}
+
+/// The line between two insets of `area`.
+pub fn ring(area: Rect, outer: f64, inner: f64, radius: f64) -> cast.Id needs { Cocoa } {
+    let path = rounded(area, outer, radius)
+    Cocoa.append(path, rounded(area, inner, radius))
+    Cocoa.set_winding(path, EVEN_ODD)
+    path
+}
+
+/// Fills `path` from `top` to `bottom`. The list counts from the top, so that is 90 degrees.
+priv fn fill_down(path: cast.Id, top: cast.Id, bottom: cast.Id) needs { Cocoa, cast.Mac } {
+    let gradient = cast.Mac.autorelease(Cocoa.init_gradient(cast.Mac.alloc(Cocoa.ns_gradient()), top, bottom))
+    Cocoa.fill_gradient(gradient, path, 90.0)
+}
+
+priv fn Panel.accent(p: Panel) -> cast.Id needs { Cocoa } {
+    let colors = Cocoa.ns_color()
+    let custom = try parse_color(p.theme.accent)
+    if custom is .Ok(c) { Cocoa.rgb(colors, c.red, c.green, c.blue, 1.0) } else { Cocoa.accent(colors) }
+}
+
+/// Font, color and one line that ends in "…" if it is too long.
+pub fn attributes(size: f64, weight: f64, color: cast.Id) -> cast.Id needs { Cocoa, cast.Mac } {
+    let paragraph = cast.Mac.autorelease(make(Cocoa.ns_paragraph()))
+    Cocoa.set_line_break(paragraph, 4)
+    let all = Cocoa.dictionary(Cocoa.ns_dictionary())
+    Cocoa.put(all, Cocoa.system_font(Cocoa.ns_font(), size, weight), cast.ns("NSFont"))
+    Cocoa.put(all, color, cast.ns("NSColor"))
+    Cocoa.put(all, paragraph, cast.ns("NSParagraphStyle"))
+    all
+}
+
+/// Draws a file's icon, an emoji or an SF Symbol in the middle of `area`. `scale` is 1.0 in a row.
+pub fn draw_icon(icon: str, area: Rect, color: cast.Id, scale: f64) needs { Cocoa, cast.Mac } {
+    if icon.is_empty() { return }
+    if icon.byte(0) >= 128 {
+        let font = attributes(20.0 * scale, 0.0, color)
+        let emoji = cast.ns(icon)
+        let size = Cocoa.text_size(emoji, font)
+        Cocoa.draw_text(emoji, move centered(area, size), font)
+        return
+    }
+    if !icon.starts_with("/") {
+        draw_symbol(icon, area, color, 16.0 * scale)
+        return
+    }
+    let image = Cocoa.file_icon(cast.Mac.shared_workspace(cast.Mac.ns_workspace()), cast.ns(icon))
+    let everything = Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+    Cocoa.draw_image(image, move centered(area, Size { width: ICON * scale, height: ICON * scale }), move everything, 2, 1.0, true, .None)
+}
+
+/// Draws an SF Symbol, or nothing if there is none with this name.
+pub fn draw_symbol(name: str, area: Rect, color: cast.Id, points: f64) needs { Cocoa, cast.Mac } {
+    let image = Cocoa.symbol(Cocoa.ns_image(), cast.ns(name), .None) ?? return
+    let everything = Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+    let kinds = Cocoa.ns_symbol_configuration()
+    let look = Cocoa.combined(Cocoa.symbol_size(kinds, points, 0.0), Cocoa.symbol_color(kinds, color))
+    let tinted = Cocoa.configured(image, look) ?? image
+    let size = Cocoa.image_size(tinted)
+    Cocoa.draw_image(tinted, move centered(area, size), move everything, 2, 1.0, true, .None)
+}
+
+pub fn centered(area: Rect, size: Size) -> Rect {
+    Rect { x: area.x + (area.width - size.width) / 2.0, y: area.y + (area.height - size.height) / 2.0, width: size.width, height: size.height }
+}
+
+/// A short message at the bottom of the screen. Never takes focus or clicks.
+@derive(Copy)
+pub struct Toast { window: cast.Id, label: cast.Id, until: u64 = 0 }
+
+pub fn Toast.new(classes: Classes) -> Toast needs { Cocoa, cast.Mac } {
+    let window = floating_panel(Cocoa.ns_panel())
+    Cocoa.set_ignores_mouse(window, true)
+    let label = Cocoa.retain(Cocoa.label(Cocoa.ns_text_field(), cast.ns("")))
+    Cocoa.set_font(label, Cocoa.system_font(Cocoa.ns_font(), 14.0, 0.23))
+    Cocoa.set_alignment(label, 1) // Center.
+    let box = make(classes.box)
+    Cocoa.add_subview(box, label)
+    set_blur(window, box, 20.0, 13) // Glass is too pale to read in a window without focus.
+    Toast { window, label }
+}
+
+pub fn Toast.show(mut t: Toast, text: str, now: u64) needs { Cocoa, cast.Mac } {
+    Cocoa.set_text(t.label, cast.ns(text))
+    let size = Cocoa.natural_size(t.label)
+    let area = active_area()
+    let width = std.num.min(size.width.ceil() + 40.0, area.width)
+    place(t.window, Rect { x: area.x + (area.width - width) / 2.0, y: area.y + 80.0, width, height: 40.0 })
+    Cocoa.set_frame(t.label, move Rect { x: 0.0, y: (40.0 - size.height) / 2.0, width, height: size.height })
+    Cocoa.order_front(t.window)
+    t.until = now + std.num.max(1_800_000_000, text.len() * 60_000_000) // Long enough to read.
+}
+
+/// Hides the message when its time is over.
+pub fn Toast.tick(mut t: Toast, now: u64) needs { Cocoa } {
+    if t.until != 0 && now >= t.until {
+        Cocoa.order_out(t.window, .None)
+        t.until = 0
+    }
+}

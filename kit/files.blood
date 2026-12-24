@@ -1,0 +1,20 @@
+namespace cast
+
+/// Writes a file that only the user can read, all of it or nothing.
+pub fn write_private(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, 384)? // rw for the owner.
+    let written = try file.write_all(bytes)
+    match written {
+        .Ok(_) => file.commit()?
+        .Err(e) => {
+            file.abort()
+            fail e
+        }
+    }
+}
+
+/// Where the plugin `name` keeps its files. Make it with `std.sys.Fs.make_dir_all` before the first one.
+pub fn data_folder(name: str) -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    "$home/Library/Application Support/Bloodline/$name"
+}

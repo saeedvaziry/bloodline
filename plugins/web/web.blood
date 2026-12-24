@@ -1,0 +1,63 @@
+namespace web
+
+priv struct Site { key: str, name: str, url: str }
+
+/// Add your own. The search goes at the end of `url`.
+priv fn sites() -> Vec<Site> {
+    [
+        Site { key: "g", name: "Google", url: "https://www.google.com/search?q=" }
+        Site { key: "gh", name: "GitHub", url: "https://github.com/search?q=" }
+        Site { key: "yt", name: "YouTube", url: "https://www.youtube.com/results?search_query=" }
+        Site { key: "w", name: "Wikipedia", url: "https://en.wikipedia.org/w/index.php?search=" }
+        Site { key: "m", name: "Google Maps", url: "https://www.google.com/maps/search/" }
+    ]
+}
+
+/// Opens links and searches the web. "gh blood" searches GitHub, and Google is last in every list.
+layer Web: cast.Plugin needs { cast.Mac } {
+    fn info() -> cast.Info { cast.Info { name: "Web" } }
+
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        if query.is_empty() { return }
+        if is_link(query) {
+            let url: str = if query.contains("://") { query.clone() } else { "https://$query" }
+            out.items.push(cast.Item { id: url, title: "Open $query", subtitle: "Link", icon: "link", score: 2000 })
+        }
+        for site in sites() {
+            if query.starts_with("${site.key} ") {
+                out.items.push(result(site, query[site.key.len() + 1..], 2000))
+            }
+        }
+        out.items.push(result(sites()[0], query, -1000))
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        if !cast.open(id) { out.toast = "Could not open the link" }
+    }
+}
+
+priv fn result(site: Site, words: str, score: i64) -> cast.Item {
+    let url = site.url.clone()
+    std.enc.push_percent(mut url, words, .Component)
+    cast.Item { id: url, title: "Search ${site.name} for “$words”", subtitle: "Web", icon: "magnifyingglass", score }
+}
+
+/// `https://…`, or something like `example.com/page`.
+pub fn is_link(text: str) -> bool {
+    if text.contains(" ") { return false }
+    if text.starts_with("http://") || text.starts_with("https://") { return text.len() > 8 }
+    let host = text[..text.find("/") ?? text.len()].clone()
+    let dot = host.find(".") ?? return false
+    let last = host.split(".")
+    let ending = last[last.len() - 1].clone()
+    if dot == 0 || ending.len() < 2 { return false }
+    for b in std.bytes.of_str(ending) {
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) { return false }
+    }
+    true
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { cast.Mac, Web } { cast.serve(state, op, input, mut out) }
+}

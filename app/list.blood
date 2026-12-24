@@ -1,0 +1,134 @@
+namespace bloodline
+
+/// The rows of the panel, which one is selected and which are on screen.
+pub struct List {
+    rows: Vec<Row> = []
+    selected: u64 = 0
+    first: u64 = 0
+    /// Shows which number picks each row, instead of its shortcut.
+    is_numbered: bool = false
+    /// Leaves room for the preview of the selected row.
+    has_pane: bool = false
+    /// How many rows are next to each other in a grid. 0 is a list.
+    columns: u64 = 0
+}
+
+/// An item and the plugin it belongs to.
+pub struct Row {
+    plugin: str
+    item: cast.Item
+    /// The short name that finds it.
+    alias: str = ""
+    /// The keys that run it, one text for each: `["⌥", "D"]`.
+    caps: Vec<str> = []
+    is_pinned: bool = false
+}
+
+pub fn Row.key(r: Row) -> str { "${r.plugin}/${r.item.id}" }
+
+/// Shows `rows`, best first. Equal scores keep their order.
+pub fn List.fill(mut l: List, move rows: Vec<Row>, usage: Usage, now: i64) {
+    for row in mut rows { row.item.score += usage.boost(row.key(), now) }
+    rows.sort_by { a, b => b.item.score.cmp(a.item.score) }
+    l.has_pane = l.columns == 0 && rows.any { r => r.item.preview }
+    l.rows = rows
+    l.selected = 0
+    l.first = 0
+}
+
+/// How many rows are on one line.
+pub fn List.across(l: List) -> u64 { std.num.max(l.columns, 1) }
+
+pub fn List.lines(l: List) -> u64 { (l.rows.len() + l.across() - 1) / l.across() }
+
+/// Moves the selection row by row, around the ends, and scrolls to it. `visible` counts lines.
+pub fn List.move_by(mut l: List, step: i64, visible: u64) {
+    let count = l.rows.len().to_i64()
+    if count == 0 { return }
+    l.selected = ((l.selected.to_i64() + step % count + count) % count).to_u64()
+    let line = l.selected / l.across()
+    let top = l.first / l.across()
+    if line < top { top = line }
+    if line >= top + visible { top = line + 1 - visible }
+    l.first = top * l.across()
+}
+
+/// Moves the selection to the line above (-1) or below (1), around the ends.
+pub fn List.move_line(mut l: List, step: i64, visible: u64) {
+    let count = l.rows.len()
+    if count == 0 { return }
+    let lines = l.lines()
+    let line = (l.selected / l.across()).to_i64() + step
+    let column = l.selected % l.across()
+    let to = ((line + lines.to_i64()) % lines.to_i64()).to_u64() * l.across() + column
+    // The last line may be shorter.
+    l.move_by(std.num.min(to, count - 1).to_i64() - l.selected.to_i64(), visible)
+}
+
+/// Moves the selection as many lines as `step`, but not around the ends.
+pub fn List.jump_by(mut l: List, step: i64, visible: u64) {
+    let last = l.rows.len().to_i64() - 1
+    if last < 0 { return }
+    let at = l.selected.to_i64()
+    l.move_by(std.num.clamp(at + step * l.across().to_i64(), 0, last) - at, visible)
+}
+
+/// Selects the row with this key, if it is there.
+pub fn List.select(mut l: List, key: str, visible: u64) {
+    let at = l.rows.find_index { r => r.key() == key } ?? return
+    l.move_by(at.to_i64() - l.selected.to_i64(), visible)
+}
+
+/// `step` counts lines.
+pub fn List.scroll_by(mut l: List, step: i64, visible: u64) {
+    let last = l.lines().to_i64() - visible.to_i64()
+    let top = (l.first / l.across()).to_i64() + step
+    l.first = std.num.clamp(top, 0, std.num.max(last, 0)).to_u64() * l.across()
+}
+
+/// The lines that show something.
+pub fn List.on_screen(l: List, visible: u64) -> u64 { std.num.min(l.lines(), visible) }
+
+/// Where the rows end that are on the screen, or on the next `more` lines.
+pub fn List.end(l: List, visible: u64, more: u64) -> u64 { std.num.min(l.first + (visible + more) * l.across(), l.rows.len()) }
+
+/// How often and when each item was picked.
+pub struct Usage { picks: Map<str, Pick> = Map.new() }
+
+@derive(Copy)
+pub struct Pick { count: i64, last: i64 }
+
+priv const DAY: i64 = 86_400
+
+/// More for items picked often and lately. Never enough to put a weak match above an exact one.
+pub fn Usage.boost(u: Usage, key: str, now: i64) -> i64 {
+    let pick = u.picks.lookup(key) ?? return 0
+    let days = std.num.max(now - pick.last, 0) / DAY
+    let often = std.num.min(pick.count, 20) * 10
+    let lately: i64 = if days < 1 { 100 } else if days < 7 { 50 } else { 0 }
+    (often + lately) / (1 + days / 30)
+}
+
+pub fn Usage.pick(mut u: Usage, key: str, now: i64) {
+    let before = u.picks.lookup(key) ?? Pick { count: 0, last: 0 }
+    u.picks.insert(key.clone(), Pick { count: before.count + 1, last: now })
+}
+
+/// One line for each item: count, time and key, with tabs between them.
+pub fn Usage.to_text(u: Usage) -> str {
+    let out = ""
+    u.picks.for_each { key, pick => if !key.contains("\n") { out.push("${pick.count}\t${pick.last}\t$key\n") } }
+    out
+}
+
+pub fn Usage.from_text(text: str) -> Usage {
+    let u = Usage {}
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() != 3 { continue }
+        let count = std.num.parse_i64(parts[0]) ?? continue
+        let last = std.num.parse_i64(parts[1]) ?? continue
+        u.picks.insert(parts[2].clone(), Pick { count, last })
+    }
+    u
+}

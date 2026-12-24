@@ -1,0 +1,78 @@
+namespace gif
+
+/// WhatsApp plays a video like a GIF if it has an empty box named "loop" right after the first one. It is this long.
+priv const LOOP_SIZE: u64 = 12
+
+/// A box of an MP4 file: a size, four letters, and what is in it.
+@derive(Copy)
+priv struct Box { start: u64, end: u64 }
+
+/// The same MP4 file, marked as a loop. `.None` if it is built in a way that we do not know.
+pub fn as_loop(file: [u8]) -> Option<Vec<u8>> {
+    let first = box_at(file, 0, file.len()) ?? return .None
+    if !is_named(file, first, "ftyp") { return .None }
+    let longer = std.bytes.Bytes.with_capacity(file.len() + LOOP_SIZE)
+    longer.push_bytes(file[..first.end])
+    longer.push_u32_be(LOOP_SIZE.to_u32())
+    longer.push_str("loop")
+    longer.push_u32_be(0)
+    longer.push_bytes(file[first.end..])
+    let out = std.bytes.Bytes.into_vec(move longer)
+    // The index says where in the file each part of the video is, and all of it moved.
+    let is_indexed = false
+    let at = first.end + LOOP_SIZE
+    while at < out.len() {
+        let one = box_at(out, at, out.len()) ?? return .None
+        if is_named(out, one, "moof") { return .None }
+        if is_named(out, one, "moov") {
+            if !move_index(mut out, one) { return .None }
+            is_indexed = true
+        }
+        at = one.end
+    }
+    if is_indexed { .Some(out) } else { .None }
+}
+
+/// Corrects the lists of places in `outer`, and in the boxes inside it.
+priv fn move_index(mut file: Vec<u8>, outer: Box) -> bool {
+    let at = outer.start + 8
+    while at < outer.end {
+        let one = box_at(file, at, outer.end) ?? return false
+        if ["trak", "mdia", "minf", "stbl"].any({ name => is_named(file, one, name) }) {
+            if !move_index(mut file, one) { return false }
+        } else if is_named(file, one, "stco") || is_named(file, one, "co64") {
+            let width: u64 = if is_named(file, one, "stco") { 4 } else { 8 }
+            if one.end - one.start < 16 { return false }
+            let count = number(file, one.start + 12, 4)
+            if one.start + 16 + count * width > one.end { return false }
+            for i in 0..count {
+                let place = one.start + 16 + i * width
+                let moved = number(file, place, width) + LOOP_SIZE
+                for b in 0..width { file[place + b] = ((moved >> ((width - 1 - b) * 8)) & 255).to_u8() }
+            }
+        }
+        at = one.end
+    }
+    true
+}
+
+priv fn box_at(file: [u8], start: u64, end: u64) -> Option<Box> {
+    if start + 8 > end { return .None }
+    let size = number(file, start, 4)
+    // 0 is "up to the end", and after 1 comes a longer size.
+    if size == 0 { size = end - start }
+    if size == 1 {
+        if start + 16 > end { return .None }
+        size = number(file, start + 8, 8)
+    }
+    if size < 8 || size > end - start { .None } else { .Some(Box { start, end: start + size }) }
+}
+
+priv fn is_named(file: [u8], one: Box, name: str) -> bool { file[one.start + 4..one.start + 8] == std.bytes.of_str(name) }
+
+/// The number in `width` bytes, the biggest part first.
+priv fn number(file: [u8], at: u64, width: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..width { n = (n << 8) | file[at + i].to_u64() }
+    n
+}

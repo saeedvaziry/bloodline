@@ -1,0 +1,154 @@
+namespace bloodline
+
+/// Compiles the plugins in `~/.config/bloodline/plugins`, one at a time, when their source changes.
+pub struct Builder {
+    /// `~/.config/bloodline`
+    config: str
+    /// `~/Library/Caches/Bloodline`
+    cache: str
+    job: Option<Job> = .None
+    /// The builds that did not work, by plugin.
+    failed: Map<str, str> = Map.new()
+}
+
+priv struct Job { name: str, stamp: str, task: cast.Id }
+
+/// A plugin that has source code, and which version of it is there now.
+pub struct Source { name: str, stamp: str }
+
+pub enum Built { Nothing, Ready(Source), Failed(str) }
+
+pub fn Builder.library(b: Builder, s: Source) -> str { "${b.cache}/${s.name}-${s.stamp}.dylib" }
+pub fn Builder.log(b: Builder, name: str) -> str { "${b.cache}/$name.log" }
+
+/// The plugins the user has the source of.
+pub fn Builder.sources(b: Builder) -> Vec<Source> needs { std.sys.Fs } {
+    let found: Vec<Source> = []
+    let folders = std.sys.Fs.list("${b.config}/plugins") ?? return found
+    for folder in folders {
+        if folder.kind != .Dir || !is_plugin_name(folder.name) { continue }
+        let stamp = stamp_of("${b.config}/plugins/${folder.name}")
+        if stamp is .Some(s) { found.push(Source { name: folder.name.clone(), stamp: s.clone() }) }
+    }
+    found
+}
+
+/// Changes whenever a source file is saved, added or removed. `.None` if this is no package.
+priv fn stamp_of(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let files = std.sys.Fs.list(folder) ?? return .None
+    let is_package = false
+    let count: u64 = 0
+    let newest: i64 = 0
+    for file in files {
+        if !file.name.ends_with(".blood") { continue }
+        if file.name == "package.blood" { is_package = true }
+        let stat = std.sys.Fs.stat("$folder/${file.name}") ?? continue
+        newest = std.num.max(newest, stat.modified.ns)
+        count += 1
+    }
+    if is_package { .Some("${cast.ABI}-$count-$newest") } else { .None }
+}
+
+/// The name ends up in paths and in a shell script, so it has to be plain.
+pub fn is_plugin_name(name: str) -> bool {
+    for b in std.bytes.of_str(name) {
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_') { return false }
+    }
+    !name.is_empty()
+}
+
+/// Each plugin is built on its own, so one with a mistake does not stop the others.
+/// $1 config folder, $2 cache folder, $3 name, $4 the library to make
+priv const SCRIPT: str = r#"
+mkdir -p "$2" && exec >"$2/$3.log" 2>&1 || exit 1
+PATH="$HOME/.blood/bin:$HOME/.local/blood:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"
+command -v blood || { echo "Blood is not installed, and plugins are compiled with it."; exit 1; }
+stage="$2/build/$3"
+rm -rf "$stage/kit" "$stage/plugins"
+mkdir -p "$stage/plugins" || exit 1
+cp -R "$1/kit" "$stage/kit" && cp -R "$1/plugins/$3" "$stage/plugins/$3" || exit 1
+echo 'Workspace { members: ["kit", "plugins/*"] }' >"$stage/workspace.blood"
+rm -f "$stage/package.lock" # It pins the packages that plugins use besides the kit.
+if [ -f "$1/package.lock" ]; then cp "$1/package.lock" "$stage/" || exit 1; fi
+cd "$stage" && blood build "plugins/$3" --emit cdylib -o "$stage/new.dylib" || exit 1
+rm -f "$2/$3"-*.dylib
+mv "$stage/new.dylib" "$4"
+"#
+
+pub fn Builder.start(mut b: Builder, s: Source) needs { cast.Mac } {
+    let task = make(cast.Mac.ns_task())
+    let arguments = cast.Mac.array(cast.Mac.ns_array())
+    for word in ["-c", SCRIPT, "build", b.config.clone(), b.cache.clone(), s.name.clone(), b.library(s)] {
+        cast.Mac.add_object(arguments, cast.ns(word))
+    }
+    cast.Mac.set_executable(task, cast.Mac.file_url(cast.Mac.ns_url(), cast.ns("/bin/sh")))
+    cast.Mac.set_arguments(task, arguments)
+    let error: u64 = 0
+    if cast.Mac.launch(task, mut error) {
+        b.job = .Some(Job { name: s.name.clone(), stamp: s.stamp.clone(), task })
+    } else {
+        cast.Mac.release(task)
+        b.failed.insert(s.name.clone(), s.stamp.clone())
+    }
+}
+
+/// What became of the build that was running.
+pub fn Builder.finish(mut b: Builder) -> Built needs { Cocoa, cast.Mac } {
+    let .Some(job) = b.job.clone() else { return .Nothing }
+    if Cocoa.is_running(job.task) { return .Nothing }
+    let ok = Cocoa.exit_status(job.task) == 0
+    cast.Mac.release(job.task)
+    b.job = .None
+    if ok {
+        let _ = b.failed.remove(job.name)
+        return .Ready(Source { name: job.name.clone(), stamp: job.stamp.clone() })
+    }
+    b.failed.insert(job.name.clone(), job.stamp.clone())
+    .Failed(job.name.clone())
+}
+
+pub fn Builder.is_failed(b: Builder, s: Source) -> bool { (b.failed.lookup(s.name) ?? "") == s.stamp }
+
+/// Drops the failures of plugins that were deleted.
+pub fn Builder.forget_missing(mut b: Builder, sources: Vec<Source>) {
+    for name in b.failed.keys() {
+        if !sources.any({ s => s.name == name }) { let _ = b.failed.remove(name) }
+    }
+}
+
+/// Gives plugin authors a workspace that `blood check`, `blood test` and editors understand, with
+/// the kit of this version of the app, and AI agents what they need to write plugins. False if that did not work.
+pub fn Builder.set_up(b: Builder, resources: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all("${b.config}/plugins")?
+        write_if_new("${b.config}/workspace.blood", "Workspace { members: [\"kit\", \"plugins/*\"] }\n")?
+        copy_folder("$resources/kit", "${b.config}/kit")?
+        // Claude Code looks in the first, most other agents in the second.
+        for agent in [".claude", ".agents"] { copy_folder("$resources/agents/skills", "${b.config}/$agent/skills")? }
+        // The user may add to these, so they are only written once.
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            if !std.sys.Fs.exists("${b.config}/$name")? {
+                std.sys.write_text("${b.config}/$name", std.sys.Fs.read_text("$resources/agents/$name")?)?
+            }
+        }
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        std.Malformed { .. } => false
+    }
+}
+
+priv fn copy_folder(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all(to)?
+    for file in std.sys.Fs.list(from)? {
+        if file.kind == .Dir {
+            copy_folder("$from/${file.name}", "$to/${file.name}")?
+        } else {
+            write_if_new("$to/${file.name}", std.sys.Fs.read_text("$from/${file.name}")?)?
+        }
+    }
+}
+
+priv fn write_if_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if (std.sys.Fs.read_text(path) ?? "") != text { std.sys.write_text(path, text)? }
+}

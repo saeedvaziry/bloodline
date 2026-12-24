@@ -1,0 +1,9 @@
+namespace cast
+
+test "a private file is replaced as a whole" {
+    provide { std.sys.MemFs } {
+        write_private("/a", "one")?
+        write_private("/a", "two")?
+        assert std.sys.Fs.read_text("/a")? == "two"
+    }
+}

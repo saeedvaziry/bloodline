@@ -1,0 +1,22 @@
+namespace bloodline
+
+test "a bar is never fuller than full, and visible as soon as it starts" {
+    assert filled(0.0, 100.0, 6.0) == 0.0
+    assert filled(-1.0, 100.0, 6.0) == 0.0
+    assert filled(0.01, 100.0, 6.0) == 6.0
+    assert filled(0.5, 100.0, 6.0) == 50.0
+    assert filled(7.0, 100.0, 6.0) == 100.0
+    let zero: f64 = 0.0
+    assert filled(zero / zero, 100.0, 6.0) == 0.0
+}
+
+test "a picture fits in its area and is never made larger" {
+    let area = Rect { x: 0.0, y: 0.0, width: 100.0, height: 50.0 }
+    let wide = fitted(Size { width: 400.0, height: 100.0 }, area)
+    assert wide.width == 100.0 && wide.height == 25.0
+    let tall = fitted(Size { width: 100.0, height: 500.0 }, area)
+    assert tall.width == 10.0 && tall.height == 50.0
+    let small = fitted(Size { width: 10.0, height: 10.0 }, area)
+    assert small.width == 10.0
+    assert fitted(Size { width: 0.0, height: 9.0 }, area).height == 0.0
+}

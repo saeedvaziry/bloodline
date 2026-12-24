@@ -1,0 +1,120 @@
+namespace gif
+
+priv const GIPHY: str = r#"{"data":[
+{"id":"a","title":"Happy Cat GIF","images":{"fixed_width":{"url":"https://g/a-small.gif"},"downsized_medium":{"url":"https://g/a.gif"},"original":{"mp4":"https://g/a.mp4"}}},
+{"id":"b","title":"","images":{"fixed_width":{"url":"https://g/b-small.gif"}}},
+{"id":"c","title":"","images":{"fixed_width":{"url":"https://g/c-small.gif"},"downsized_medium":{"url":"https://g/c.gif"}}}],"meta":{"status":200}}"#
+
+priv const KLIPY: str = r#"{"result":true,"data":{"data":[
+{"id":8041071659142944,"slug":"hello-hi-662","title":"Hello","file":{"md":{"gif":{"url":"https://k/a.gif","width":498},"mp4":{"url":"https://k/a.mp4"}},"sm":{"gif":{"url":"https://k/a-small.gif"}}}},
+{"type":"ad","content":"<p>"}],"current_page":1}}"#
+
+test "reads the answers of both sites, without what is no GIF" {
+    let giphy = read("giphy", GIPHY) ?? []
+    assert giphy.len() == 2
+    assert giphy[0].title == "Happy Cat GIF" && gif_of(giphy[0].id) == "https://g/a.gif" && video_of(giphy[0].id) == "https://g/a.mp4" && giphy[0].icon == "https://g/a-small.gif"
+    assert giphy[1].id == "https://g/c.gif" && video_of(giphy[1].id) == "" // Without a video.
+    assert giphy[1].title == "GIF" && giphy[1].score < giphy[0].score
+    let klipy = read("klipy", KLIPY) ?? []
+    assert klipy.len() == 1 && klipy[0].id == "https://k/a.gif https://k/a.mp4" && klipy[0].icon == "https://k/a-small.gif"
+    assert read("giphy", "<html>").is_none()
+}
+
+test "a search and what is popular have their own address" {
+    assert address(sites()[0], "K", "a&b").contains("/gifs/search?api_key=K&") && address(sites()[0], "K", "a&b").ends_with("&q=a%26b")
+    assert address(sites()[1], "K", "").starts_with("https://api.klipy.com/api/v1/K/gifs/trending?")
+}
+
+test "names of files and keys" {
+    assert file_name("Happy Cat!") == "happy-cat"
+    assert file_name("../\"x\"") == "x"
+    assert file_name("日本") == "gif"
+    assert is_key("abcDEF0123456789_-") && !is_key("short") && !is_key("https://example.com/abcdef")
+}
+
+priv fn found(mut me: cast.Memory, query: str) -> cast.Reply needs { cast.Plugin } {
+    let out = cast.Reply {}
+    cast.Plugin.search(mut me, query, mut out)
+    out
+}
+
+test "from no key to a grid" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Gif } {
+        let me = cast.Memory { dropdown: "giphy" }
+        let steps = found(mut me, "gif cat")
+        assert steps.items.len() == 2 && steps.columns == 0 && steps.fetch.is_empty()
+
+        save_key("klipy", "other")?
+        save_key("giphy", "K")?
+        let first = found(mut me, "gif cat")
+        assert first.items.is_empty() && first.fetch.len() == 1
+
+        std.sys.write_text("/answer", GIPHY)?
+        let reply = cast.Reply { then: .Stay }
+        cast.Plugin.fetched(mut me, first.fetch[0].id, cast.Fetched { status: 200, file: "/answer" }, mut reply)
+        assert reply.then == .Search
+        let grid = found(mut me, "gif cat")
+        assert grid.columns == 4 && grid.items.len() == 2 && grid.fetch.is_empty()
+
+        // The old ones stay while something else is on its way, but not on another site.
+        let next = found(mut me, "gif dog")
+        assert next.items.len() == 2 && next.fetch.len() == 1
+        me.dropdown = "klipy"
+        assert found(mut me, "gif dog").items.is_empty()
+    }
+}
+
+test "a wrong key asks for another one, and other problems can be tried again" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Gif } {
+        save_key("giphy", "K")?
+        let me = cast.Memory { dropdown: "giphy" }
+        for status in [401i64, 0] {
+            let _ = found(mut me, "gif cat")
+            let reply = cast.Reply {}
+            cast.Plugin.fetched(mut me, "giphy cat", cast.Fetched { status }, mut reply)
+            let shown = found(mut me, "gif cat")
+            assert shown.fetch.is_empty() // Not again and again.
+            assert shown.items[0].id == if status == 401 { "site" } else { "again" }
+            cast.Plugin.run(mut me, "again", mut reply)
+            assert found(mut me, "gif cat").fetch.len() == 1
+        }
+    }
+}
+
+test "a video is offered only if there is one" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Gif } {
+        let me = cast.Memory { dropdown: "giphy" }
+        let all: Vec<cast.Action> = []
+        cast.Plugin.actions(mut me, "https://g/a.gif https://g/a.mp4", mut all)
+        assert all.len() == 2 && all[0].id == "video"
+        let reply = cast.Reply {}
+        cast.Plugin.act(mut me, "https://g/a.gif https://g/a.mp4", "video", mut reply)
+        assert reply.then == .Stay && reply.fetch[0].url == "https://g/a.mp4"
+        let one: Vec<cast.Action> = []
+        cast.Plugin.actions(mut me, "https://g/a.gif", mut one)
+        assert one.len() == 1 && one[0].id == "link"
+    }
+}
+
+test "Enter copies what the user chose, and the GIF if there is no video" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Gif } {
+        let me = cast.Memory { dropdown: "giphy" }
+        let both = "https://g/a.gif https://g/a.mp4"
+        assert picked(mut me, both) == "https://g/a.gif"
+        me.settings.insert("enter", "whatsapp")
+        assert picked(mut me, both) == "https://g/a.mp4"
+        assert picked(mut me, "https://g/b.gif") == "https://g/b.gif"
+        let actions: Vec<cast.Action> = []
+        cast.Plugin.actions(mut me, both, mut actions)
+        assert actions[0].id == "gif"
+        me.settings.insert("enter", "gif")
+        assert picked(mut me, both) == "https://g/a.gif"
+    }
+}
+
+/// The address that Enter gets.
+priv fn picked(mut me: cast.Memory, id: str) -> str needs { cast.Plugin } {
+    let out = cast.Reply {}
+    cast.Plugin.run(mut me, id, mut out)
+    out.fetch[0].url.clone()
+}

@@ -1,0 +1,8 @@
+/// What a plugin is written against.
+Package {
+    name: "cast"
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["AppKit", "Foundation"] }
+    }
+}

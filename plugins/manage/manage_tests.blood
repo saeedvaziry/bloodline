@@ -1,0 +1,73 @@
+namespace manage
+
+test "plugin names are valid package names" {
+    assert plugin_name("My Plugin") == "my_plugin"
+    assert plugin_name(" 2 fast-2 ") == "fast_2"
+    assert plugin_name("../../x") == "x"
+    assert plugin_name("!!") == ""
+}
+
+test "only our agent files are removed" {
+    provide { std.sys.MemFs } {
+        for skill in ["blood", "bloodline-plugin", "mine"] {
+            std.sys.Fs.make_dir_all("/r/.claude/skills/$skill")?
+            std.sys.write_text("/r/.claude/skills/$skill/SKILL.md", "x")?
+        }
+        std.sys.write_text("/r/AGENTS.md", "x")?
+        remove_agent_kit("/r")?
+        assert !std.sys.Fs.exists("/r/AGENTS.md")?
+        assert !std.sys.Fs.exists("/r/.claude/skills/blood")?
+        assert !std.sys.Fs.exists("/r/.claude/skills/bloodline-plugin")?
+        assert std.sys.Fs.exists("/r/.claude/skills/mine/SKILL.md")?
+    }
+}
+
+priv fn small_kit() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for i in 0..40 {
+        std.sys.Fs.make_dir_all("/app/skills/s$i")?
+        std.sys.write_text("/app/skills/s$i/SKILL.md", "$i")?
+    }
+    std.sys.write_text("/app/AGENTS.md", "new")?
+    std.sys.write_text("/app/CLAUDE.md", "new")?
+}
+
+test "installing moves the bar until every file is there" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Bundle, Manage } {
+        small_kit()?
+        let me = cast.Memory {}
+        me.items = agent_files("/app", "/r")?
+        assert me.items.len() == 82
+        let last = -1.0
+        let steps: u64 = 0
+        while !me.items.is_empty() {
+            let found = cast.Reply {}
+            cast.Plugin.search(mut me, "reinstall agent kit", mut found)
+            let now = found.items[0].progress ?? -1.0
+            assert now > last && now <= 1.0
+            last = now
+            let out = cast.Reply { then: .Stay }
+            cast.Plugin.tick(mut me, mut out)
+            assert out.then == .Search
+            assert (out.again > 0.0) == !me.items.is_empty()
+            steps += 1
+            assert steps < 100
+        }
+        assert last == 1.0
+        assert std.sys.Fs.read_text("/r/.agents/skills/s39/SKILL.md")? == "39"
+        assert std.sys.Fs.read_text("/r/AGENTS.md")? == "new"
+        let after = cast.Reply {}
+        cast.Plugin.search(mut me, "reinstall agent kit", mut after)
+        assert after.items.is_empty() // The command is back.
+    }
+}
+
+test "every command is handled, not taken for the name of a new plugin" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Bundle, Manage } {
+        for command in ["update", "quit", "reload"] {
+            let me = cast.Memory {}
+            let out = cast.Reply {}
+            cast.Plugin.run(mut me, command, mut out)
+            assert out.then != .Hide && out.toast.is_empty()
+        }
+    }
+}

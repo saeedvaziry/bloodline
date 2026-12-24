@@ -1,0 +1,27 @@
+namespace timer
+
+test "reads minutes and a label" {
+    let .Some(tea) = parse("5 green tea") else { assert false; return }
+    assert tea.minutes == 5
+    assert tea.label == "green tea"
+    assert parse("tea").is_none()
+    assert parse("0 tea").is_none()
+}
+
+test "a timer starts, is listed and can be stopped" {
+    provide { std.sys.Host, cast.Mac, Timer } {
+        let me = cast.Memory {}
+        let found = cast.Reply {}
+        cast.Plugin.search(mut me, "timer 5 tea", mut found)
+        assert found.items.len() == 1
+        let started = cast.Reply {}
+        cast.Plugin.run(mut me, found.items[0].id, mut started)
+        assert started.toast == "5 min: tea"
+        let listed = cast.Reply {}
+        cast.Plugin.search(mut me, "timer ", mut listed)
+        assert listed.items.len() == 1
+        let stopped = cast.Reply {}
+        cast.Plugin.run(mut me, listed.items[0].id, mut stopped)
+        assert me.items.is_empty()
+    }
+}

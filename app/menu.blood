@@ -1,0 +1,91 @@
+namespace bloodline
+
+/// The dropdown of the plugin whose keyword is typed. It is a button, with a list under it while it is open.
+pub struct Menu {
+    items: Vec<cast.DropdownItem>
+    picked: u64
+    /// Which one Enter would pick. `.None` while it is closed.
+    marked: Option<u64>
+}
+
+priv const BUTTON: f64 = 28.0
+priv const TOP: f64 = 16.0
+priv const RIGHT: f64 = 16.0
+priv const ITEM: f64 = 30.0
+/// Between the button and the list, and around the items.
+priv const SPACE_AROUND: f64 = 6.0
+
+priv fn Menu.list_height(m: Menu) -> f64 { m.items.len().to_f64() * ITEM + SPACE_AROUND * 2.0 }
+
+/// How far the open list reaches down from the top of the panel. 0 if it is closed.
+pub fn Menu.reach(m: Menu) -> f64 { if m.marked.is_some() { TOP + BUTTON + SPACE_AROUND + m.list_height() + 12.0 } else { 0.0 } }
+
+pub fn Menu.button_width(m: Menu) -> f64 needs { Cocoa, cast.Mac } { m.text_width(m.picked) + 40.0 + if m.has_icon(m.picked) { 22.0 } else { 0.0 } }
+
+priv fn Menu.has_icon(m: Menu, at: u64) -> bool { !m.items[at].icon.is_empty() }
+
+priv fn Menu.text_width(m: Menu, at: u64) -> f64 needs { Cocoa, cast.Mac } {
+    Cocoa.text_size(cast.ns(m.items[at].title), menu_look()).width.ceil()
+}
+
+priv fn menu_look() -> cast.Id needs { Cocoa, cast.Mac } { attributes(13.0, 0.23, Cocoa.label_color(Cocoa.ns_color())) }
+
+/// Where the menu is in a panel that is `width` wide.
+pub fn Menu.area(m: Menu, width: f64) -> Rect needs { Cocoa, cast.Mac } {
+    let wide = m.button_width()
+    if m.marked.is_none() { return Rect { x: width - RIGHT - wide, y: TOP, width: wide, height: BUTTON } }
+    for i in 0..m.items.len() { wide = std.num.max(wide, m.text_width(i) + 84.0) }
+    Rect { x: width - RIGHT - wide, y: TOP, width: wide, height: BUTTON + SPACE_AROUND + m.list_height() }
+}
+
+/// The item at `y` in the menu. `.None` is the button.
+pub fn Menu.item_at(m: Menu, y: f64) -> Option<u64> {
+    let inside = y - BUTTON - SPACE_AROUND * 2.0
+    if inside < 0.0 { return .None }
+    .Some(std.num.min((inside / ITEM).to_u64(), m.items.len() - 1))
+}
+
+pub fn Panel.menu_item_at(p: Panel, m: Menu, event: cast.Id) -> Option<u64> needs { Cocoa } {
+    m.item_at(Cocoa.convert(p.menu, move Cocoa.location(event), .None).y)
+}
+
+pub fn Panel.draw_menu(p: Panel, m: Menu) needs { Cocoa, cast.Mac } {
+    let colors = Cocoa.ns_color()
+    let strong = Cocoa.label_color(colors)
+    let all = Cocoa.bounds(p.menu)
+    let wide = m.button_width()
+    let button = Rect { x: all.width - wide, y: 0.0, width: wide, height: BUTTON }
+    Cocoa.set_fill(Cocoa.with_alpha(strong, if m.marked.is_some() { 0.14 } else { 0.08 }))
+    Cocoa.fill(rounded(button, 0.0, 8.0))
+    m.draw_item(m.picked, Rect { x: button.x + 11.0, ..button }, strong)
+    draw_symbol("chevron.down", Rect { x: all.width - 24.0, y: 0.0, width: 14.0, height: BUTTON }, Cocoa.with_alpha(strong, 0.6), 10.0)
+
+    let .Some(marked) = m.marked else { return }
+    let list = Rect { x: 0.0, y: BUTTON + SPACE_AROUND, width: all.width, height: m.list_height() }
+    // Solid, because it is on top of other rows.
+    Cocoa.set_fill(if is_dark() { Cocoa.rgb(colors, 0.17, 0.17, 0.18, 1.0) } else { Cocoa.rgb(colors, 0.99, 0.99, 0.99, 1.0) })
+    Cocoa.fill(rounded(list, 0.0, 12.0))
+    Cocoa.set_fill(Cocoa.with_alpha(strong, 0.14))
+    Cocoa.fill(ring(list, 0.0, 1.0, 12.0))
+    for i in 0..m.items.len() {
+        let row = Rect { x: SPACE_AROUND, y: list.y + SPACE_AROUND + i.to_f64() * ITEM, width: all.width - SPACE_AROUND * 2.0, height: ITEM }
+        if i == marked {
+            Cocoa.set_fill(Cocoa.with_alpha(p.bright_accent(), 0.25))
+            Cocoa.fill(rounded(row, 0.0, 7.0))
+        }
+        if i == m.picked { draw_symbol("checkmark", Rect { x: row.x + 7.0, y: row.y, width: 14.0, height: ITEM }, strong, 11.0) }
+        m.draw_item(i, Rect { x: row.x + 28.0, ..row }, strong)
+    }
+}
+
+/// The icon and the title, from the left of `area`.
+priv fn Menu.draw_item(m: Menu, at: u64, area: Rect, color: cast.Id) needs { Cocoa, cast.Mac } {
+    let x = area.x
+    if m.has_icon(at) {
+        draw_icon(m.items[at].icon, Rect { x, y: area.y, width: 18.0, height: area.height }, color, 0.75)
+        x += 24.0
+    }
+    let title = cast.ns(m.items[at].title)
+    let size = Cocoa.text_size(title, menu_look())
+    Cocoa.draw_text(title, move Rect { x, y: area.y + (area.height - size.height) / 2.0, width: size.width.ceil(), height: size.height }, menu_look())
+}

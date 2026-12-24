@@ -1,0 +1,75 @@
+namespace bloodline
+
+/// A picture from the web, which may move. `bitmap` is `.None` until it is here, and if it never will be.
+@derive(Copy)
+pub struct Moving { bitmap: Option<cast.Id> = .None, frames: i32 = 1, at: i32 = 0, next: u64 = 0 }
+
+pub fn is_web(icon: str) -> bool { icon.starts_with("https://") }
+
+/// Reads a picture. The caller owns the bitmap.
+pub fn load_moving(path: str) -> Moving needs { Cocoa, cast.Mac } {
+    let data = cast.Mac.file_data(cast.Mac.ns_data(), cast.ns(path)) ?? return Moving {}
+    let bitmap = cast.Mac.bitmap(cast.Mac.ns_bitmap(), data) ?? return Moving {}
+    let count = Cocoa.bitmap_value(bitmap, cast.ns("NSImageFrameCount"))
+    Moving { bitmap: .Some(Cocoa.retain(bitmap)), frames: if count is .Some(n) { Cocoa.number(n) } else { 1 } }
+}
+
+/// Goes on to the next frame if it is time for that.
+pub fn Moving.step(mut m: Moving, now: u64) needs { Cocoa, cast.Mac } {
+    let .Some(bitmap) = m.bitmap else { return }
+    if m.frames < 2 || now < m.next { return }
+    if m.next != 0 {
+        m.at = (m.at + 1) % m.frames
+        Cocoa.set_bitmap_value(bitmap, cast.ns("NSImageCurrentFrame"), Cocoa.int_number(Cocoa.ns_number(), m.at))
+    }
+    let seconds = Cocoa.bitmap_value(bitmap, cast.ns("NSImageCurrentFrameDuration"))
+    m.next = now + frame_time(if seconds is .Some(s) { Cocoa.real_number(s) } else { 0.0 })
+}
+
+/// In nanoseconds. Browsers show frames that ask for next to no time for a tenth of a second, and GIFs count on it.
+pub fn frame_time(seconds: f64) -> u64 { if seconds < 0.02 { 100_000_000 } else { (std.num.min(seconds, 10.0) * 1_000_000_000.0).to_u64() } }
+
+/// The pictures from the web that the list needs now, or after scrolling by a line, and that nobody asked for yet.
+pub fn Panel.unasked(p: Panel, l: List) -> Vec<str> {
+    let found: Vec<str> = []
+    for i in l.first..l.end(p.visible(l), 1) {
+        let icon = l.rows[i].item.icon.clone()
+        if is_web(icon) && !p.moving.contains(icon) && !found.any({ f => f == icon }) { found.push(icon) }
+    }
+    found
+}
+
+/// Moves the pictures on the screen. Returns when the next one has to move, or 0.
+pub fn Panel.step_pictures(mut p: Panel, l: List, now: u64) -> u64 needs { Cocoa, cast.Mac } {
+    let next: u64 = 0
+    for i in l.first..l.end(p.visible(l), 0) {
+        let icon = l.rows[i].item.icon.clone()
+        let one = p.moving.lookup(icon) ?? continue
+        one.step(now)
+        p.moving.insert(icon, one)
+        if one.next != 0 && (next == 0 || one.next < next) { next = one.next }
+    }
+    next
+}
+
+/// Keeps what came from `address`, in place of nothing.
+pub fn Panel.add_moving(mut p: Panel, address: str, picture: Moving) needs { cast.Mac } {
+    p.release_moving(address)
+    p.moving.insert(address.clone(), picture)
+}
+
+/// Lets go of the pictures that are not on the screen if there are many.
+pub fn Panel.trim_moving(mut p: Panel, l: List) needs { cast.Mac } {
+    if p.moving.len() < 80 { return }
+    let kept: Vec<str> = [l.rows[i].item.icon.clone() for i in l.first..l.end(p.visible(l), 1)]
+    for address in p.moving.keys() {
+        if kept.any({ k => k == address }) { continue }
+        p.release_moving(address)
+        let _ = p.moving.remove(address)
+    }
+}
+
+pub fn Panel.release_moving(p: Panel, address: str) needs { cast.Mac } {
+    let old = p.moving.lookup(address) ?? return
+    if old.bitmap is .Some(bitmap) { cast.Mac.release(bitmap) }
+}

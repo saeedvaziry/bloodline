@@ -1,0 +1,42 @@
+namespace cast
+
+priv fn points(query: str, text: str) -> i64 { score(query, text) ?? -1 }
+
+test "better matches score higher" {
+    assert points("safari", "Safari") > points("saf", "Safari")
+    assert points("saf", "Safari") > points("code", "Visual Studio Code")
+    assert points("code", "Visual Studio Code") > points("vsc", "Visual Studio Code")
+    assert points("vsc", "Visual Studio Code") > points("isual", "Visual Studio Code")
+    assert points("isual", "Visual Studio Code") > points("vsual", "Visual Studio Code")
+    assert points("cl", "DataGrip CLion") > points("ata", "DataGrip")
+}
+
+test "letters out of order or far apart do not match" {
+    assert score("fas", "Safari") is .None
+    assert score("xyz", "Safari") is .None
+    assert score("se", "Some very long title that has an e") is .Some(_)
+    assert score("sz", "Some very long title about jazz") is .None
+}
+
+test "text that is not ASCII is safe" {
+    assert score("é", "Café Été") is .Some(_)
+    assert score("caf", "İstanbul Café") is .Some(_)
+}
+
+test "offer keeps only matches" {
+    let r = Reply {}
+    r.offer("lock", Item { id: "1", title: "Lock Screen" })
+    r.offer("lock", Item { id: "2", title: "Sleep" })
+    assert r.items.len() == 1
+    assert r.items[0].score > 0
+}
+
+test "words are found by name first, then by other words for it" {
+    let heart = score_words("heart", "Red heart", "love emotion")
+    assert heart is .Some(red) && score_words("heart", "Heart with arrow", "") is .Some(arrow) && red > arrow
+    assert heart is .Some(named) && score_words("heart", "Kiss", "heart love") is .Some(other) && named > other
+    assert score_words(":Thumbs_Up:", "Thumbs up", "") == .Some(1000)
+    assert score_words("up thumb", "Thumbs up", "") is .Some(_)
+    assert score_words("red car", "Red heart", "love") is .None
+    assert score_words("", "Red heart", "") == .Some(0)
+}

@@ -1,0 +1,55 @@
+namespace clipboard
+
+/// The start of a PNG file of 300 × 2, with `last` to make it different from others.
+priv fn picture(last: u8) -> Vec<u8> {
+    [137, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 1, 44, 0, 0, 0, 2, last]
+}
+
+priv fn files() -> u64 needs { std.sys.Fs, std.sys.Env } { (std.sys.Fs.list(folder()) ?? []).len() }
+
+test "pictures are kept as files, listed, found and previewed" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Clipboard } {
+        let me = cast.Memory { pins: .Some([]) }
+        add_text(mut me, "  hello\nthere ")
+        add_picture(mut me, picture(1))
+        add_picture(mut me, picture(2))
+        add_picture(mut me, picture(1))
+        assert files() == 2
+        let all = cast.Reply {}
+        cast.Plugin.search(mut me, "cb ", mut all)
+        assert all.items.len() == 3
+        let images = cast.Reply {}
+        cast.Plugin.search(mut me, "cb image", mut images)
+        assert images.items.len() == 2
+        assert images.items[0].title == "Image, 300 × 2"
+        assert images.items[0].preview
+        let shown = cast.Preview {}
+        cast.Plugin.preview(mut me, images.items[0].id, mut shown)
+        assert shown.image == images.items[0].id && shown.text == ""
+        assert shown.details[0].value == "300 × 2"
+        let text = cast.Preview {}
+        cast.Plugin.preview(mut me, "  hello\nthere ", mut text)
+        assert text.text == "  hello\nthere " && text.details[1].value == "2"
+    }
+}
+
+test "something else than a picture has no size" { assert png_size([1, 2, 3]).is_none() }
+
+test "an item is deleted with its picture, but a pinned one has no such action" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Clipboard } {
+        let me = cast.Memory { pins: .Some([]) }
+        add_picture(mut me, picture(1))
+        add_text(mut me, "hello")
+        let id = me.items[0].id.clone()
+        let actions: Vec<cast.Action> = []
+        cast.Plugin.actions(mut me, id, mut actions)
+        assert actions.len() == 1
+        let done = cast.Reply {}
+        cast.Plugin.act(mut me, id, actions[0].id, mut done)
+        assert files() == 0 && me.items.len() == 1 && done.then == .Search
+        me.pins = .Some(["hello"])
+        let none: Vec<cast.Action> = []
+        cast.Plugin.actions(mut me, "hello", mut none)
+        assert none.is_empty()
+    }
+}

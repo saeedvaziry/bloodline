@@ -1,0 +1,73 @@
+namespace emoji
+
+/// The first ones for `query`, best first, as the core sorts them.
+priv fn best(query: str) -> str needs { cast.Plugin } { best_in("all", query) }
+
+priv fn best_in(group: str, query: str) -> str needs { cast.Plugin } {
+    let me = cast.Memory { dropdown: group.clone() }
+    cast.Plugin.start(mut me)
+    let out = cast.Reply {}
+    cast.Plugin.search(mut me, query, mut out)
+    out.items.sort_by { a, b => b.score.cmp(a.score) }
+    let first = ""
+    for i in 0..std.num.min(out.items.len(), 3) { first.push("${out.items[i].id} ") }
+    first
+}
+
+test "finds emoji by name, by use and by the names of chat apps" {
+    provide { cast.Mac, Fonts, Emoji } {
+        assert best("em ") == "😀 😃 😄 "
+        assert best("em heart").starts_with("❤️ ")
+        assert best("em FIRE").starts_with("🔥 ")
+        assert best("em thumbs").starts_with("👍 ")
+        assert best("em :thumbs_up:") == "👍 "
+        assert best("em tada") == "🎉 "
+        assert best("em +1") == "👍 "
+        assert best("em canada") == "🇨🇦 "
+        assert best("em turkiye") == "🇹🇷 "
+        assert best("em up thumb").starts_with("👍 ")
+        assert best("em qqqq") == ""
+        assert best("fire") == ""
+    }
+}
+
+test "every line has an emoji and a name" {
+    let count: u64 = 0
+    for line in NAMES.lines() {
+        if line.starts_with("=") { continue }
+        let parts = line.split("|")
+        assert parts.len() == 3 || parts.len() == 4
+        assert !parts[0].is_empty() && !parts[1].is_empty()
+        count += 1
+    }
+    assert count > 1900
+}
+
+test "an emoji that the Mac cannot draw is left out" {
+    provide { cast.Mac, Fonts, Emoji } {
+        let me = cast.Memory { dropdown: "all" } // Without `start`, nothing new is known to work.
+        let out = cast.Reply {}
+        cast.Plugin.search(mut me, "em face with bags", mut out)
+        assert out.items.is_empty()
+    }
+}
+
+test "Enter types it" {
+    provide { cast.Mac, Fonts, Emoji } {
+        let me = cast.Memory {}
+        let out = cast.Reply {}
+        cast.Plugin.run(mut me, "🎉", mut out)
+        assert out.insert == "🎉"
+    }
+}
+
+test "the dropdown has every group, and shows only that one" {
+    let found: Vec<str> = [line[1..].clone() for line in NAMES.lines() if line.starts_with("=")]
+    assert found.len() == groups().len() - 1
+    for g in groups() { assert g.id == "all" || found.any({ f => f == g.id }) }
+    provide { cast.Mac, Fonts, Emoji } {
+        assert best_in("Flags", "em ").starts_with("🏁 ")
+        assert best_in("Flags", "em heart") == ""
+        assert best_in("Smileys", "em heart").starts_with("❤️ ")
+    }
+}

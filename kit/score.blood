@@ -1,0 +1,102 @@
+namespace cast
+
+/// How well `text` matches what the user typed, ignoring case. `.None` if it does not contain the
+/// letters of `query` in order. Starts of words count most, so "vsc" finds "Visual Studio Code".
+pub fn score(query: str, text: str) -> Option<i64> {
+    if query.is_empty() { return .Some(0) }
+    let q = query.lower()
+    let t = text.lower()
+    if t == q { return .Some(1000) }
+    let extra = std.num.min(t.len(), 100).to_i64()
+    if t.starts_with(q) { return .Some(900 - extra) }
+    let at: u64 = 0
+    while at < t.len() {
+        let found = t.find_from(q, at) ?? break
+        if is_word_start(text, found) { return .Some(800 - extra) }
+        at = found + 1
+    }
+    if at > 0 { return .Some(600 - extra) }
+    scattered(q, text, t)
+}
+
+/// The letters in order with gaps: first only at the starts of words, then anywhere.
+priv fn scattered(q: str, text: str, t: str) -> Option<i64> {
+    let words: u64 = 0
+    for i in 0..t.len() {
+        if words < q.len() && t.byte(i) == q.byte(words) && is_word_start(text, i) { words += 1 }
+    }
+    if words == q.len() { return .Some(700 - std.num.min(t.len(), 100).to_i64()) }
+    let next: u64 = 0
+    let gaps: i64 = 0
+    for i in 0..t.len() {
+        if next == q.len() { break }
+        if t.byte(i) == q.byte(next) { next += 1 } else if next > 0 { gaps += 1 }
+    }
+    // Letters that far apart are a coincidence.
+    if next < q.len() || gaps > q.len().to_i64() * 3 { return .None }
+    .Some(300 - gaps * 10)
+}
+
+/// After a space or punctuation, or a capital after a small letter.
+priv fn is_word_start(text: str, at: u64) -> bool {
+    if at == 0 || at >= text.len() { return at == 0 }
+    let before = text.byte(at - 1)
+    let here = text.byte(at)
+    let is_small = before >= 'a' && before <= 'z'
+    let is_big = here >= 'A' && here <= 'Z'
+    before == ' ' || before == '-' || before == '_' || before == '.' || before == '/' || (is_small && is_big)
+}
+
+/// Small letters, without the signs around and between words: `:thumbs_up:` is `thumbs up`.
+priv fn words(text: str) -> Vec<str> {
+    let clean = text.lower().replace(":", " ").replace("_", " ").replace("-", " ")
+    [w.clone() for w in clean.split(" ") if !w.is_empty()]
+}
+
+/// How well something matches by its name and by other words for it, which are in small letters with spaces between
+/// them. The order of the typed words does not matter. `.None` if one of them is not the start of a word in either.
+pub fn score_words(query: str, name: str, more: str) -> Option<i64> {
+    let wanted = words(query)
+    if wanted.is_empty() { return .Some(0) }
+    let names = words(name)
+    if names == wanted { return .Some(1000) }
+    let total: i64 = 0
+    let is_named = true
+    for word in wanted {
+        let in_name = match_in(names, word)
+        let in_more = match_in(more.split(" "), word)
+        if in_name != .Whole { is_named = false }
+        total += match in_name {
+            .Whole => 600
+            .Start => if in_more == .Whole { 550 } else { 400 }
+            .No => match in_more {
+                .Whole => 500
+                .Start => 200
+                .No => return .None
+            }
+        }
+    }
+    // The shorter name is the plainer one: "Red heart" before "Heart with arrow".
+    let extra: i64 = if is_named { std.num.min(name.len(), 90).to_i64() } else { 0 }
+    .Some(total / wanted.len().to_i64() - extra)
+}
+
+@derive(Copy, Eq)
+priv enum Match { No, Start, Whole }
+
+priv fn match_in(all: Vec<str>, word: str) -> Match {
+    let best: Match = .No
+    for one in all {
+        if one == word { return .Whole }
+        if one.starts_with(word) { best = .Start }
+    }
+    best
+}
+
+/// Adds `item` if its title matches `query`, with the score filled in.
+pub fn Reply.offer(mut r: Reply, query: str, move item: Item) {
+    if score(query, item.title) is .Some(points) {
+        item.score += points
+        r.items.push(move item)
+    }
+}

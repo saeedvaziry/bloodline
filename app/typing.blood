@@ -1,0 +1,51 @@
+namespace bloodline
+
+/// Whether macOS lets the app type into others. If not and `ask`, it shows the user where to allow that.
+pub fn may_type(ask: bool) -> bool needs { Cocoa, cast.Mac } {
+    let options = Cocoa.dictionary(Cocoa.ns_dictionary())
+    Cocoa.put(options, Cocoa.bool_number(Cocoa.ns_number(), ask), cast.ns("AXTrustedCheckOptionPrompt"))
+    Cocoa.is_trusted(options)
+}
+
+/// The panel never takes the place of the app in front, but opening Bloodline from the Finder does. Returns
+/// whether it had to go back to the app from before.
+pub fn give_back_focus() -> bool needs { Cocoa, cast.Mac } {
+    if !Cocoa.is_active(Cocoa.shared_application(Cocoa.ns_application())) { return false }
+    let before = Cocoa.menu_bar_owner(cast.Mac.shared_workspace(cast.Mac.ns_workspace())) ?? return false
+    Cocoa.activate(before, 0)
+}
+
+/// Types `text` into the app that has the keyboard.
+pub fn type_text(text: str) needs { Cocoa, cast.Mac } {
+    for event in key_events(text) { Cocoa.post_event(1, event) } // 1 is the user's session.
+}
+
+/// Presses of a key that stand for the parts of `text`, whatever is on that key.
+pub fn key_events(text: str) -> Vec<cast.Id> needs { Cocoa, cast.Mac } {
+    let events: Vec<cast.Id> = []
+    for part in parts_of(text) {
+        for down in [true, false] {
+            let event = cast.Mac.autorelease(Cocoa.key_event(0, 0, down) ?? continue)
+            Cocoa.set_event_flags(event, 0) // Or it has the modifiers that are held now.
+            Cocoa.set_event_text(event, part.len(), part)
+            events.push(event)
+        }
+    }
+    events
+}
+
+/// One event takes no more than this.
+priv const MOST: u64 = 20
+
+/// `text` in UTF-16, cut so that no part is too long and no character is in two parts.
+pub fn parts_of(text: str) -> Vec<Vec<u16>> {
+    let parts: Vec<Vec<u16>> = []
+    let part: Vec<u16> = []
+    for unit in std.utf16.utf8_to_utf16(text) {
+        let room: u64 = if std.utf16.is_high_surrogate(unit) { 2 } else { 1 }
+        if part.len() + room > MOST { parts.push(std.mem.take(mut part)) }
+        part.push(unit)
+    }
+    if !part.is_empty() { parts.push(move part) }
+    parts
+}

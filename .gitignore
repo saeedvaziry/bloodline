@@ -1,0 +1,8 @@
+.blood/
+build/
+dist/
+.DS_Store
+mise.local.toml
+*.p12
+*.key
+.env

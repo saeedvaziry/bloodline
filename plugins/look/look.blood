@@ -1,0 +1,16 @@
+namespace look
+
+/// How the panel looks.
+layer Look: cast.Plugin {
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "Look",
+            theme: .Some(cast.Theme { placeholder: "What do you need?", accent: "#A82C3C" }),
+        }
+    }
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { Look } { cast.serve(state, op, input, mut out) }
+}

@@ -1,0 +1,45 @@
+namespace system
+
+priv struct Command { name: str, icon: str, run: str }
+
+/// macOS asks before it restarts, shuts down or logs out.
+priv fn commands() -> Vec<Command> {
+    [
+        Command { name: "Lock Screen", icon: "lock", run: "pmset displaysleepnow" }
+        Command { name: "Sleep", icon: "moon", run: "pmset sleepnow" }
+        Command { name: "Start Screen Saver", icon: "sparkles.tv", run: "open -a ScreenSaverEngine" }
+        Command { name: "Toggle Dark Mode", icon: "circle.lefthalf.filled", run: "osascript -e 'tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode'" }
+        Command { name: "Empty Trash", icon: "trash", run: "osascript -e 'tell application \"Finder\" to empty trash'" }
+        Command { name: "Restart", icon: "arrow.clockwise", run: "osascript -e 'tell application \"loginwindow\" to «event aevtrrst»'" }
+        Command { name: "Shut Down", icon: "power", run: "osascript -e 'tell application \"loginwindow\" to «event aevtrsdn»'" }
+        Command { name: "Log Out", icon: "rectangle.portrait.and.arrow.right", run: "osascript -e 'tell application \"loginwindow\" to «event aevtlogo»'" }
+        Command { name: "System Settings", icon: "gear", run: "open -a 'System Settings'" }
+    ]
+}
+
+/// Things to do with the Mac itself.
+layer System: cast.Plugin needs { cast.Mac } {
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "System",
+            commands: [cast.Item { id: c.name.clone(), title: c.name.clone(), subtitle: "System", icon: c.icon.clone(), learn: true } for c in commands()],
+        }
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        // There is no way back from this one, so it takes a second Enter.
+        if id == "Empty Trash" {
+            out.items.push(cast.Item { id: "empty", title: "Empty the Trash for good", subtitle: "Esc to cancel", icon: "trash" })
+            return
+        }
+        let name: str = if id == "empty" { "Empty Trash" } else { id }
+        for command in commands() {
+            if command.name == name && !cast.shell(command.run) { out.toast = "Could not run $name" }
+        }
+    }
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { cast.Mac, System } { cast.serve(state, op, input, mut out) }
+}

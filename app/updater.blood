@@ -1,0 +1,23 @@
+namespace bloodline
+
+/// Loads Sparkle, which looks for a new version once a day. `.None` in a build without the key that updates are
+/// signed with, such as your own: it must not be replaced by a release.
+pub fn start_updater() -> Option<cast.Id> needs { Cocoa, cast.Mac } {
+    let bundle = Cocoa.main_bundle(Cocoa.ns_bundle())
+    if Cocoa.info(bundle, cast.ns("SUPublicEDKey")) is .None { return .None }
+    let .Some(folder) = Cocoa.frameworks_path(bundle) else { return .None }
+    let .Some(sparkle) = Cocoa.bundle_at(Cocoa.ns_bundle(), cast.ns("${cast.text_of(folder)}/Sparkle.framework")) else { return .None }
+    if !Cocoa.load(sparkle) { return .None }
+    let .Some(controller) = Cocoa.find_class(c"SPUStandardUpdaterController") else { return .None }
+    .Some(Cocoa.init_updater(Cocoa.alloc_updater(controller), true, .None, .None))
+}
+
+/// Shows whether there is a new version, and offers to install it.
+pub fn App.update(mut a: App) needs { Everything } {
+    if a.updater is .Some(updater) {
+        a.hide()
+        Cocoa.check_for_updates(updater, .None)
+    } else {
+        a.say("This build does not update itself")
+    }
+}

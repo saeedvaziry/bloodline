@@ -1,0 +1,5 @@
+Package {
+    name: "manage"
+    deps: [Dep { name: "cast", source: .Path { path: "../../kit" }, allow_ffi: true }]
+    ffi: Ffi { symbols: ["plugin", "NSBundle", "mainBundle", "resourcePath"] }
+}

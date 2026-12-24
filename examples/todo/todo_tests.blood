@@ -1,0 +1,19 @@
+namespace todo
+
+test "a task is added, ticked off and kept" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, Todo } {
+        let me = cast.Memory {}
+        let added = cast.Reply {}
+        cast.Plugin.run(mut me, "add buy milk", mut added)
+        assert added.toast == ""
+        let flipped = cast.Reply {}
+        cast.Plugin.run(mut me, "flip buy milk", mut flipped)
+        let tasks = load() ?? []
+        assert tasks.len() == 1
+        assert tasks[0].text == "buy milk"
+        assert tasks[0].done
+        let found = cast.Reply {}
+        cast.Plugin.search(mut me, "todo milk", mut found)
+        assert found.items.len() == 2
+    }
+}

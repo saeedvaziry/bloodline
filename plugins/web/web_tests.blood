@@ -1,0 +1,10 @@
+namespace web
+
+test "links" {
+    for text in ["github.com", "https://a.b/c d".replace(" ", ""), "sub.example.org/path?q=1"] { assert is_link(text) }
+    for text in ["hello", "3.14", "a b.com", ".com", "v1.2", "https://"] { assert !is_link(text) }
+}
+
+test "the search is escaped" {
+    assert result(sites()[0], "a&b c", 0).id == "https://www.google.com/search?q=a%26b%20c"
+}

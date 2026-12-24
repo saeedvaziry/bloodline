@@ -1,0 +1,62 @@
+namespace bloodline
+
+/// Gets things from the web, for plugins and for the icons of their rows. Nothing is kept on disk.
+pub struct Web { session: Option<cast.Id> = .None, downloads: Vec<Download> = [] }
+
+pub struct Download { task: cast.Id, number: u64, what: What }
+
+pub enum What {
+    /// The picture at this address.
+    Picture(str)
+    /// What a plugin asked for.
+    Answer { plugin: str, id: str }
+}
+
+/// Starts a download. macOS tells `delegate` when it is done. False if `url` is no `https://` address.
+pub fn Web.start(mut w: Web, delegate: cast.Id, url: str, move what: What) -> bool needs { Cocoa, cast.Mac } {
+    if !url.starts_with("https://") { return false }
+    let address = cast.Mac.url(cast.Mac.ns_url(), cast.ns(url)) ?? return false
+    let session = w.session ?? open_session(delegate)
+    w.session = .Some(session)
+    let task = Cocoa.retain(Cocoa.download(session, address))
+    w.downloads.push(Download { task, number: Cocoa.task_number(task), what })
+    Cocoa.resume(task)
+    true
+}
+
+priv fn open_session(delegate: cast.Id) -> cast.Id needs { Cocoa } {
+    let configuration = Cocoa.private_session(Cocoa.ns_session_configuration())
+    Cocoa.set_request_timeout(configuration, 15.0)
+    Cocoa.set_whole_timeout(configuration, 60.0)
+    // On the main thread, like everything else here.
+    Cocoa.retain(Cocoa.session(Cocoa.ns_session(), configuration, delegate, Cocoa.main_queue(Cocoa.ns_queue())))
+}
+
+/// What `task` was for. `.None` if that was asked before, or if it was canceled.
+pub fn Web.take(mut w: Web, task: cast.Id) -> Option<What> needs { Cocoa, cast.Mac } {
+    let number = Cocoa.task_number(task)
+    let at = w.downloads.find_index { d => d.number == number } ?? return .None
+    let what = w.downloads[at].what.clone()
+    cast.Mac.release(w.downloads[at].task)
+    w.downloads.retain { d => d.number != number }
+    .Some(what)
+}
+
+pub fn Web.is_waiting(w: Web, plugin: str) -> bool { w.downloads.any({ d => d.what is .Answer { plugin: p, id: _ } && p == plugin }) }
+
+pub fn Web.is_asked(w: Web, plugin: str, wanted: str) -> bool {
+    w.downloads.any({ d => d.what is .Answer { plugin: p, id } && p == plugin && id == wanted })
+}
+
+/// The panel closes, and nobody will see them.
+pub fn Web.cancel_pictures(mut w: Web) needs { Cocoa, cast.Mac } {
+    for d in w.downloads {
+        if !(d.what is .Picture(_)) { continue }
+        Cocoa.cancel(d.task)
+        cast.Mac.release(d.task)
+    }
+    w.downloads.retain { d => !(d.what is .Picture(_)) }
+}
+
+/// 0 if there was no answer.
+pub fn status_of(task: cast.Id) -> i64 needs { Cocoa } { Cocoa.status_code(Cocoa.response(task) ?? return 0) }

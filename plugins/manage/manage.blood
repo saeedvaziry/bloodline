@@ -1,0 +1,222 @@
+namespace manage
+
+/// Commands for Bloodline itself, and the way to make a new plugin.
+layer Manage: cast.Plugin needs { std.sys.Fs, std.sys.Env, cast.Mac, Bundle } {
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "Bloodline",
+            commands: [
+                cast.Item { id: "new", title: "New Plugin", subtitle: "Bloodline", icon: "plus.app" }
+                cast.Item { id: "folder", title: "Open Plugins Folder", subtitle: "Bloodline", icon: "folder" }
+                cast.Item { id: "reload", title: "Reload Plugins", subtitle: "Bloodline", icon: "arrow.clockwise" }
+                agent_kit()
+                cast.Item { id: "update", title: "Check for Updates", subtitle: "Bloodline", icon: "arrow.down.circle" }
+                cast.Item { id: "quit", title: "Quit Bloodline", subtitle: "Bloodline", icon: "xmark.circle" }
+            ],
+        }
+    }
+
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        if query.starts_with("new plugin ") {
+            let name = plugin_name(query[11..])
+            if !name.is_empty() {
+                out.items.push(cast.Item { id: "new $name", title: "Create the plugin “$name”", subtitle: "Bloodline", icon: "plus.app", score: 5000 })
+            }
+        }
+        if me.items.is_empty() { return }
+        // In place of the command, which has no bar.
+        let installing = agent_kit()
+        installing.subtitle = "Installing"
+        installing.progress = .Some(done(me).to_f64() / me.items.len().to_f64())
+        out.offer(query, move installing)
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        match id {
+            "new" => out.query = .Some("new plugin ")
+            "folder" => { let _ = cast.open(root()) }
+            "reload" => out.then = .Reload
+            "agents" => if !me.items.is_empty() { out.then = .Stay } else { out.items.push(cast.Item { id: "replace agents", title: "Replace the skills, AGENTS.md and CLAUDE.md", subtitle: "Esc to cancel", icon: "wand.and.stars" }) }
+            "replace agents" => {
+                try {
+                    // First, so that nothing is removed if there is nothing to put in its place.
+                    let files = agent_files("${resources()}/agents", root())?
+                    remove_agent_kit(root())?
+                    me.items = files
+                } catch {
+                    std.sys.IoError { .. } => {
+                        out.toast = "Could not replace the agent kit"
+                        return
+                    }
+                }
+                me.vars.insert("done", "0")
+                out.query = .Some(AGENT_KIT.clone()) // Back to the row, which now has a bar.
+                out.again = STEP
+            }
+            "update" => out.then = .Update
+            "quit" => out.then = .Quit
+            _ => create(id[4..], mut out)
+        }
+    }
+
+    /// Installs the next few files of the agent kit. Runs only because `run` asked for it with `again`.
+    fn tick(mut me: cast.Memory, mut out: cast.Reply) {
+        if me.items.is_empty() { return }
+        let from = done(me)
+        let total = me.items.len()
+        if from == total {
+            me.items = []
+            out.toast = "Agent kit installed"
+            out.then = .Search
+            return
+        }
+        let to = std.num.min(from + total / 25 + 1, total)
+        for i in from..to {
+            copy(me.items[i].id, me.items[i].title) catch {
+                std.sys.IoError { .. } => {
+                    out.toast = "Could not write ${me.items[i].title}"
+                    me.items = []
+                    out.then = .Search
+                    return
+                }
+            }
+        }
+        me.vars.insert("done", "$to")
+        out.then = .Search
+        out.again = if to == total { 0.3 } else { STEP } // Long enough to see that it is full.
+    }
+}
+
+priv const AGENT_KIT: str = "Reinstall Agent Kit"
+
+priv fn agent_kit() -> cast.Item { cast.Item { id: "agents", title: AGENT_KIT.clone(), subtitle: "Bloodline", icon: "wand.and.stars" } }
+
+/// Seconds between two steps of the installation.
+priv const STEP: f64 = 0.03
+
+/// How many of the files in `me.items` are installed.
+priv fn done(me: cast.Memory) -> u64 { std.num.parse_u64(me.vars.lookup("done") ?? "0") ?? 0 }
+
+/// The app that this plugin is loaded in.
+pub extern service Bundle {
+    @objc_class("NSBundle") fn ns_bundle() -> cast.Id;
+    @objc("mainBundle") fn main_bundle(cls: cast.Id) -> cast.Id;
+    @objc("resourcePath") fn resource_path(bundle: cast.Id) -> Option<cast.Id>;
+}
+
+priv fn resources() -> str needs { Bundle, cast.Mac } {
+    let path = Bundle.resource_path(Bundle.main_bundle(Bundle.ns_bundle())) ?? return ""
+    cast.text_of(path)
+}
+
+/// What to copy for AI agents: `id` is the file in the app, `title` the place where it goes.
+pub fn agent_files(kit: str, root: str) -> Vec<cast.Item> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<cast.Item> = []
+    for name in ["AGENTS.md", "CLAUDE.md"] { files.push(cast.Item { id: "$kit/$name", title: "$root/$name" }) }
+    for agent in [".claude", ".agents"] { add_files("$kit/skills", "$root/$agent/skills", mut files)? }
+    files
+}
+
+priv fn add_files(from: str, to: str, mut files: Vec<cast.Item>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for file in std.sys.Fs.list(from)? {
+        if file.kind == .Dir {
+            add_files("$from/${file.name}", "$to/${file.name}", mut files)?
+        } else {
+            files.push(cast.Item { id: "$from/${file.name}", title: "$to/${file.name}" })
+        }
+    }
+}
+
+priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(to) ?? "/")?
+    std.sys.Fs.write(to, std.sys.Fs.read(from)?)?
+}
+
+/// Has `plugins/`, and `AGENTS.md` and the skills for an AI agent that is started here.
+priv fn root() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    "$home/.config/bloodline"
+}
+
+/// Removes what the app installs for AI agents, and nothing else that is there.
+pub fn remove_agent_kit(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for agent in [".claude", ".agents"] {
+        for skill in ["bloodline-plugin", "blood"] {
+            let folder = "$root/$agent/skills/$skill"
+            if std.sys.Fs.exists(folder)? { std.sys.Fs.remove_tree(folder)? }
+        }
+    }
+    for name in ["AGENTS.md", "CLAUDE.md"] {
+        if std.sys.Fs.exists("$root/$name")? { std.sys.Fs.remove("$root/$name")? }
+    }
+}
+
+/// A valid package name: small letters, digits and `_`, starting with a letter.
+pub fn plugin_name(text: str) -> str {
+    let name = ""
+    for b in std.bytes.of_str(text.trim().lower()) {
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9' && !name.is_empty()) {
+            name.push_byte(b)
+        } else if (b == ' ' || b == '-' || b == '_') && !name.is_empty() {
+            name.push("_")
+        }
+    }
+    name
+}
+
+priv fn create(name: str, mut out: cast.Reply) needs { std.sys.Fs, std.sys.Env, cast.Mac } {
+    let folder = "${root()}/plugins/$name"
+    let source = "$folder/$name.blood"
+    try {
+        if std.sys.Fs.exists(folder)? {
+            out.toast = "There is a plugin with this name"
+            return
+        }
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text("$folder/package.blood", MANIFEST.replace("NAME", name))?
+        std.sys.write_text(source, SOURCE.replace("NAME", name))?
+    } catch {
+        std.sys.IoError { .. } => {
+            out.toast = "Could not create the plugin"
+            return
+        }
+    }
+    let _ = cast.shell("open -t '$source'")
+    out.toast = "Save the file and the plugin reloads"
+}
+
+priv const MANIFEST: str = r#"Package {
+    name: "NAME"
+    deps: [Dep { name: "cast", source: .Path { path: "../../kit" }, allow_ffi: true }]
+    ffi: Ffi { symbols: ["plugin"] }
+}
+"#
+
+priv const SOURCE: str = r#"namespace NAME
+
+layer Live: cast.Plugin needs { cast.Mac } {
+    /// `commands` are always there. For rows that depend on what is typed, add `search`.
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "NAME",
+            commands: [cast.Item { id: "hello", title: "Hello from NAME", subtitle: "Copy a greeting", icon: "👋" }],
+        }
+    }
+
+    /// Runs when an item is picked.
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        cast.copy("Hello!")
+        out.toast = "Copied"
+    }
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Host, cast.Mac, Live } { cast.serve(state, op, input, mut out) }
+}
+"#
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Host, cast.Mac, Bundle, Manage } { cast.serve(state, op, input, mut out) }
+}

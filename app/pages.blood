@@ -1,0 +1,710 @@
+namespace bloodline
+
+/// What the panel shows. All but `Search` and `Answer` are the app's settings.
+pub enum Page {
+    Search
+    /// Rows from a plugin's `run`, such as "are you sure".
+    Answer
+    /// Everything that can have a shortcut or an alias.
+    Settings
+    /// What can be done with a row.
+    Actions(Row)
+    /// Waits for the new shortcut of a row.
+    Record(Row)
+    /// Asks for the new alias of a row.
+    Alias(Row)
+    /// The choices for a setting of a plugin.
+    Setting(Changeable)
+}
+
+/// A setting, and what is picked for it.
+pub struct Changeable { plugin: str, setting: cast.Setting, current: str }
+
+/// A page that Esc goes back to, as it was.
+pub struct Place { page: Page, query: str, list: List }
+
+pub fn settings_row() -> Row {
+    Row { plugin: CORE.clone(), item: cast.Item { id: "settings", title: "Bloodline Settings", subtitle: "Shortcuts, aliases and more", icon: "gearshape" } }
+}
+
+// Going around
+
+priv fn App.open_page(mut a: App, move page: Page, query: str) needs { Everything } {
+    a.back.push(Place { page: a.page.clone(), query: a.panel.query(), list: a.list.clone() })
+    a.enter(move page)
+    a.set_query(query)
+}
+
+/// Changes the page, but not yet what is in it.
+priv fn App.enter(mut a: App, move page: Page) needs { Cocoa, cast.Mac } {
+    let was_recording = a.page is .Record(_)
+    a.page = page
+    a.note = ""
+    a.marked = .None
+    a.unsure = .None
+    a.number_at = 0
+    a.list.is_numbered = false
+    let is_recording = a.page is .Record(_)
+    if is_recording { a.disconnect_shortcuts() } else if was_recording { a.connect_shortcuts() }
+    a.page_placeholder()
+}
+
+pub fn App.go_back(mut a: App) needs { Everything } {
+    let place = a.back.pop() ?? return
+    a.enter(place.page.clone())
+    a.panel.set_query(place.query)
+    let selected = a.selected_key()
+    if a.page is .Answer {
+        // Only the plugin could make these rows again, but their aliases and shortcuts may be new.
+        let list = place.list.clone()
+        for row in mut list.rows {
+            row.alias = ""
+            row.caps = []
+            a.decorate(mut row)
+        }
+        list.is_numbered = false
+        a.list = list
+        a.layout()
+        return
+    }
+    a.search()
+    if place.list.selected < place.list.rows.len() { selected = place.list.rows[place.list.selected].key() }
+    a.select(selected)
+}
+
+/// Back to the search page, whatever the page is. The list stays until the next search.
+pub fn App.leave_pages(mut a: App) needs { Cocoa, cast.Mac } {
+    a.back = []
+    a.enter(.Search)
+}
+
+/// Shows the settings, also from a shortcut while the panel is closed.
+pub fn App.show_settings(mut a: App) needs { Everything } {
+    if a.page is .Settings { return }
+    if !a.panel.is_visible() { a.show_search("") }
+    a.open_page(.Settings, "")
+    a.panel.show()
+}
+
+/// What the user can do with the selected row. Again, or Esc, goes back.
+pub fn App.show_actions(mut a: App) needs { Everything } {
+    if a.page is .Actions(_) {
+        a.go_back()
+        return
+    }
+    if a.page is .Record(_) || a.page is .Alias(_) || a.list.selected >= a.list.rows.len() { return }
+    let row = a.list.rows[a.list.selected].clone()
+    if !row.plugin.is_empty() { a.open_page(.Actions(move row), "") }
+}
+
+/// Enter on the settings page.
+pub fn App.change(mut a: App, row: Row) needs { Everything } {
+    if a.setting_of(row.item.id) is .Some(target) && row.plugin.is_empty() {
+        a.open_page(.Setting(target.clone()), "")
+        a.select("/${target.current}")
+        return
+    }
+    if row.key() == toggle_row().key() { a.open_page(.Record(row.clone()), "") } else { a.open_page(.Actions(row.clone()), "") }
+}
+
+/// The changes are saved: back to where the user came from.
+priv fn App.finish(mut a: App, text: str) needs { Everything } {
+    let is_saved = a.save_choices()
+    a.go_back()
+    if a.page is .Actions(_) { a.go_back() }
+    if is_saved { a.say(text) }
+}
+
+// What is on the pages
+
+pub fn App.page_placeholder(a: App) needs { Cocoa, cast.Mac } {
+    let text = match a.page {
+        .Search | .Answer => a.panel.theme.placeholder.clone()
+        .Settings => "Find something to change"
+        .Actions(_) => "Find an action"
+        .Record(_) => "Press the new shortcut"
+        .Alias(_) => "Type a short name"
+        .Setting(_) => "Find a choice"
+    }
+    a.panel.set_placeholder(text)
+}
+
+pub fn App.page_rows(mut a: App) -> Vec<Row> needs { Everything } {
+    let query = a.panel.query().trim().clone()
+    match a.page.clone() {
+        .Search | .Answer => a.found_rows()
+        .Settings => a.settings_rows(query)
+        .Actions(target) => a.action_rows(target, query)
+        .Record(target) => {
+            let rows: Vec<Row> = [plain(target)]
+            let spotlight = Keys { key: SPACE, modifiers: CMD }
+            if target.key() == toggle_row().key() && is_taken_by_system(spotlight) {
+                rows.push(action("spotlight", "To use ⌘Space, turn it off for Spotlight in System Settings", "magnifyingglass"))
+            }
+            rows
+        }
+        .Alias(target) => {
+            let owner = a.choices.alias_owner(query, target.key())
+            a.note = if owner is .Some(title) {
+                "“$query” already finds $title"
+            } else if query.is_empty() && !a.choices.alias(target.key()).is_empty() {
+                "Save it empty to remove the alias"
+            } else {
+                ""
+            }
+            let row = plain(target)
+            row.alias = query
+            [row]
+        }
+        .Setting(target) => {
+            let rows: Vec<Row> = []
+            for c in target.setting.choices {
+                let points = cast.score(query, c.title) ?? continue
+                let icon: str = if c.id == target.current { "checkmark" } else { c.icon }
+                let row = action(c.id, c.title, icon)
+                row.item.score = points
+                rows.push(move row)
+            }
+            rows
+        }
+    }
+}
+
+/// The row without what it has to say at the moment.
+priv fn plain(target: Row) -> Row {
+    let row = Row { plugin: target.plugin.clone(), item: target.item.clone() }
+    row.item.progress = .None
+    row
+}
+
+/// Something to do on one of these pages. It has no plugin, so it can have no alias or shortcut of its own.
+priv fn action(id: str, title: str, icon: str) -> Row {
+    Row { plugin: "", item: cast.Item { id: id.clone(), title: title.clone(), icon: icon.clone() } }
+}
+
+/// What the ids of the rows for settings start with. The plugin and the setting follow.
+priv const SETTING: str = "setting "
+
+/// The settings of the plugin named `only`, or of all of them if that is empty.
+priv fn App.setting_rows(a: App, only: str) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for p in a.plugins {
+        if !only.is_empty() && p.name != only { continue }
+        for s in p.info.settings {
+            let title: str = if only.is_empty() { "${p.info.name}: ${s.title}" } else { s.title }
+            let row = action("$SETTING${p.name} ${s.id}", title, s.icon)
+            let current = a.current_choice(p.name, s)
+            for c in s.choices { if c.id == current { row.item.subtitle = c.title.clone() } }
+            rows.push(move row)
+        }
+    }
+    rows
+}
+
+priv fn App.current_choice(a: App, plugin: str, s: cast.Setting) -> str {
+    let wanted = ""
+    for c in a.choices.chosen(plugin) { if c.setting == s.id { wanted = c.choice.clone() } }
+    s.current(wanted)
+}
+
+/// The setting that a row with this `id` stands for.
+priv fn App.setting_of(a: App, id: str) -> Option<Changeable> {
+    for p in a.plugins {
+        for s in p.info.settings {
+            if id == "$SETTING${p.name} ${s.id}" { return .Some(Changeable { plugin: p.name.clone(), setting: s.clone(), current: a.current_choice(p.name, s) }) }
+        }
+    }
+    .None
+}
+
+/// Enter on one of the choices.
+pub fn App.pick_setting(mut a: App, target: Changeable, choice: str) needs { Everything } {
+    let title = ""
+    for c in target.setting.choices { if c.id == choice { title = c.title.clone() } }
+    a.choices.set_setting(target.plugin, target.setting.id, choice)
+    a.finish("${target.setting.title}: $title")
+}
+
+/// First the way in, then what has a shortcut or an alias, then the settings of plugins, then the commands. Typing finds everything else too.
+priv fn App.settings_rows(mut a: App, query: str) -> Vec<Row> needs { Everything } {
+    let known: Vec<Row> = [toggle_row()]
+    for choice in a.choices.items { if a.row_of(choice) is .Some(row) { known.push(row.clone()) } }
+    for wanted in a.defaults() { known.push(wanted.row.clone()) }
+    for row in a.setting_rows("") { known.push(row.clone()) }
+    let chosen = known.len()
+    known.push(settings_row())
+    for p in a.plugins {
+        for c in p.info.commands { known.push(Row { plugin: p.name.clone(), item: c.clone() }) }
+    }
+    let rows: Vec<Row> = []
+    for i in 0..known.len() {
+        let row = plain(known[i])
+        let key = row.key()
+        if rows.any({ r => r.key() == key }) { continue }
+        if query.is_empty() {
+            row.item.score = if i == 0 { 2 } else if i < chosen { 1 } else { 0 }
+        } else {
+            let by_alias = alias_score(a.choices.alias(key), query) ?? 0
+            let by_title = cast.score(query, row.item.title) ?? 0
+            row.item.score = std.num.max(by_alias, by_title)
+            if row.item.score == 0 { continue }
+        }
+        rows.push(move row)
+    }
+    if query.is_empty() { return rows }
+    for row in rows_of(a.ask_all(query, "")) {
+        let key = row.key()
+        if !rows.any({ r => r.key() == key }) { rows.push(row.clone()) }
+    }
+    rows
+}
+
+priv fn App.action_rows(mut a: App, target: Row, query: str) -> Vec<Row> needs { Everything } {
+    let key = target.key()
+    let all: Vec<Row> = []
+    let from_settings = a.back.any({ place => place.page is .Settings })
+    if !from_settings {
+        all.push(action("run", "Run", "return"))
+        for p in mut a.plugins {
+            if p.name != target.plugin { continue }
+            for one in p.actions(target.item.id) { all.push(action("$OWN${one.id}", one.title, one.icon)) }
+        }
+        if !target.plugin.is_empty() { for row in a.setting_rows(target.plugin) { all.push(row.clone()) } }
+    }
+
+    let shortcut = action("keys", "Set Shortcut", "keyboard")
+    for s in a.shortcuts {
+        if s.row.key() != key { continue }
+        shortcut.item.title = "Change Shortcut"
+        shortcut.caps = s.keys.caps()
+    }
+    let has_shortcut = !shortcut.caps.is_empty()
+    all.push(move shortcut)
+
+    let alias = a.choices.alias(key)
+    let has_alias = !alias.is_empty()
+    let name = action("alias", if has_alias { "Change Alias" } else { "Set Alias" }, "tag")
+    if !has_alias { name.item.subtitle = "A short name that finds it" }
+    name.alias = alias
+    all.push(move name)
+
+    let is_pinned = a.choices.is_pinned(key)
+    // An answer of a plugin is gone after this, so there is no place where the pin would show.
+    if key != toggle_row().key() && !a.back.any({ place => place.page is .Answer }) {
+        let pin = action("pin", if is_pinned { "Unpin" } else { "Pin to the Top" }, if is_pinned { "pin.slash" } else { "pin" })
+        if !from_settings { pin.caps = ["⌘", "P"] }
+        all.push(move pin)
+    }
+
+    let normal = a.default_keys(key)
+    let is_changed = a.choices.items.any({ i => i.key() == key && i.keys.is_some() })
+    if normal is .Some(keys) && is_changed {
+        let row = action("reset keys", "Reset Shortcut", "arrow.uturn.backward")
+        row.caps = keys.caps()
+        all.push(move row)
+    }
+    if has_shortcut && key != toggle_row().key() { all.push(action("no keys", "Remove Shortcut", "minus.circle")) }
+    if has_alias { all.push(action("no alias", "Remove Alias", "minus.circle")) }
+
+    let rows: Vec<Row> = []
+    for row in all {
+        let points = cast.score(query, row.item.title) ?? continue
+        let copy = row.clone()
+        // As listed, unless something is typed.
+        copy.item.score = points
+        rows.push(move copy)
+    }
+    rows
+}
+
+/// The keys that an item has if the user does not change them.
+priv fn App.default_keys(a: App, key: str) -> Option<Keys> {
+    if key == toggle_row().key() { return .Some(parse_hotkey(TOGGLE_KEYS) ?? return .None) }
+    for d in a.defaults() { if d.row.key() == key { return .Some(parse_hotkey(d.keys) ?? return .None) } }
+    .None
+}
+
+/// What the keys do on this page. `.None` leaves the line out.
+pub fn App.foot(a: App) -> Option<Foot> needs { Cocoa, cast.Mac } {
+    let enter: Vec<str> = ["↩"]
+    let esc: Vec<str> = ["Esc"]
+    let hints: Vec<Hint> = []
+    match a.page {
+        .Search => {
+            // An empty panel is only the search field.
+            let is_loading = a.is_loading()
+            if a.list.rows.is_empty() && !is_loading { return .None }
+            if a.menu().is_some() { hints.push(Hint { label: "Menu", caps: ["⌘", "D"] }) }
+            if a.list.rows.is_empty() { return .Some(Foot { note: LOADING.clone(), hints }) }
+            if a.is_in_list() {
+                let is_pinned = a.list.selected < a.list.rows.len() && a.list.rows[a.list.selected].is_pinned
+                hints.push(Hint { label: if is_pinned { "Unpin" } else { "Pin" }, caps: ["⌘", "P"] })
+            } else {
+                hints.push(Hint { label: "Settings", caps: ["⌘", ","] })
+            }
+            hints.push(Hint { label: "Actions", caps: ["⌘", "K"] })
+            hints.push(Hint { label: "Run", caps: enter })
+        }
+        .Answer => {
+            hints.push(Hint { label: "Choose", caps: enter })
+            hints.push(Hint { label: "Cancel", caps: esc })
+        }
+        .Settings => {
+            if !a.list.rows.is_empty() { hints.push(Hint { label: "Change", caps: enter }) }
+            hints.push(Hint { label: "Back", caps: esc })
+        }
+        .Actions(_) => {
+            if !a.list.rows.is_empty() { hints.push(Hint { label: "Choose", caps: enter }) }
+            hints.push(Hint { label: "Back", caps: esc })
+        }
+        .Record(target) => {
+            if a.can_clear(target) {
+                let label = if a.default_keys(target.key()).is_some() && a.is_chosen(target.key()) { "Reset" } else { "Remove" }
+                hints.push(Hint { label, caps: ["⌫"] })
+            }
+            hints.push(Hint { label: "Cancel", caps: esc })
+        }
+        .Setting(_) => {
+            if !a.list.rows.is_empty() { hints.push(Hint { label: "Choose", caps: enter }) }
+            hints.push(Hint { label: "Back", caps: esc })
+        }
+        .Alias(_) => {
+            hints.push(Hint { label: "Save", caps: enter })
+            hints.push(Hint { label: "Cancel", caps: esc })
+        }
+    }
+    let note = match a.page {
+        .Search => if a.is_loading() {
+            LOADING.clone()
+        } else if a.list.columns > 0 && a.list.selected < a.list.rows.len() {
+            a.list.rows[a.list.selected].item.title.clone() // The cells have no room for it.
+        } else {
+            ""
+        }
+        .Settings => "Settings"
+        .Actions(target) => target.item.title.clone()
+        .Setting(target) => target.setting.title.clone()
+        .Record(_) => if a.note.is_empty() { NEEDS_MODIFIER.clone() } else { a.note.clone() }
+        _ => a.note.clone()
+    }
+    .Some(Foot { note, hints })
+}
+
+priv const LOADING: str = "Loading…"
+
+priv fn App.is_chosen(a: App, key: str) -> bool { a.choices.items.any({ i => i.key() == key && i.keys.is_some() }) }
+
+/// Whether Delete has something to take away while recording.
+priv fn App.can_clear(a: App, target: Row) -> bool {
+    let key = target.key()
+    a.is_chosen(key) || (key != toggle_row().key() && a.shortcuts.any({ s => s.row.key() == key }))
+}
+
+// Changing things
+
+/// Enter on the actions page.
+pub fn App.act(mut a: App, target: Row, id: str) needs { Everything } {
+    match id {
+        "run" => {
+            a.go_back() // The plugin may leave the panel as it was.
+            a.run_row(target)
+        }
+        "keys" => a.open_page(.Record(target.clone()), "")
+        "alias" => a.open_page(.Alias(target.clone()), a.choices.alias(target.key()))
+        "reset keys" => {
+            a.choices.set_keys(target, .None)
+            a.connect_shortcuts()
+            a.finish("Shortcut reset")
+        }
+        "pin" => {
+            a.go_back()
+            a.toggle_pin(target)
+        }
+        "no keys" => a.remove_shortcut(target)
+        "no alias" => {
+            a.choices.set_alias(target, "")
+            a.finish("Alias removed")
+        }
+        _ => {
+            if a.setting_of(id) is .Some(setting) {
+                a.open_page(.Setting(setting.clone()), "")
+                a.select("/${setting.current}")
+                return
+            }
+            if !id.starts_with(OWN) { return }
+            a.go_back() // As with "run".
+            let act = cast.Act { id: target.item.id.clone(), action: id[OWN.len()..].clone() }
+            a.obey(target.plugin, a.ask(target.plugin, cast.ACT, cast.packed(act)))
+        }
+    }
+}
+
+/// What the ids of a plugin's own actions start with on the actions page.
+priv const OWN: str = "own "
+
+/// Whether only one plugin is searched, because its keyword is typed.
+priv fn App.is_in_list(a: App) -> bool needs { Cocoa, cast.Mac } { a.page is .Search && !a.keyword_owner(a.panel.query()).is_empty() }
+
+/// Pins `row` to the top of the list that it is in, or takes that back.
+priv fn App.toggle_pin(mut a: App, row: Row) needs { Everything } {
+    let key = row.key()
+    a.choices.set_pin(plain(row), if a.choices.is_pinned(key) { .No } else if a.is_in_list() { .List } else { .Home })
+    let _ = a.save_choices()
+    a.search()
+    a.select(key)
+}
+
+/// What to tell a plugin about what the user did with it, packed.
+pub fn App.known_of(a: App, plugin: str) -> Vec<u8> {
+    let pins: Option<Vec<str>> = if a.is_choices_broken { .None } else { .Some(a.choices.pins(plugin)) }
+    let settings: Option<Vec<cast.Chosen>> = if a.is_choices_broken { .None } else { .Some(a.choices.chosen(plugin)) }
+    cast.packed(cast.Known { pins, dropdown: a.choices.picked(plugin), settings })
+}
+
+/// Tells every plugin what is new.
+priv fn App.tell_plugins(mut a: App) needs { Call } {
+    let all: Vec<Vec<u8>> = [a.known_of(p.name) for p in a.plugins]
+    for i in 0..all.len() { a.plugins[i].tell(all[i].clone()) }
+}
+
+// The dropdown
+
+/// The dropdown that goes with what is typed.
+pub fn App.menu(a: App) -> Option<Menu> needs { Cocoa, cast.Mac } {
+    if !(a.page is .Search) { return .None }
+    let owner = a.keyword_owner(a.panel.query())
+    for p in a.plugins {
+        if p.name != owner || p.info.dropdown.is_empty() { continue }
+        let id = cast.picked(p.info.dropdown, a.choices.picked(owner))
+        return .Some(Menu { items: p.info.dropdown.clone(), picked: p.info.dropdown.find_index({ d => d.id == id }) ?? 0, marked: a.marked })
+    }
+    .None
+}
+
+/// Opens or closes it. False if there is none.
+priv fn App.toggle_menu(mut a: App) -> bool needs { Cocoa, cast.Mac } {
+    let menu = a.menu() ?? return false
+    a.marked = if a.marked.is_some() { .None } else { .Some(menu.picked) }
+    a.layout()
+    true
+}
+
+pub fn App.close_menu(mut a: App) needs { Cocoa, cast.Mac } {
+    if a.marked.is_none() { return }
+    a.marked = .None
+    a.layout()
+}
+
+priv fn App.pick_in_menu(mut a: App, at: u64) needs { Everything } {
+    let menu = a.menu() ?? return
+    a.marked = .None
+    a.choices.set_picked(a.keyword_owner(a.panel.query()), menu.items[at].id)
+    let _ = a.save_choices()
+    a.tell_plugins() // Also if it could not be saved.
+    a.search()
+}
+
+pub fn App.click_menu(mut a: App, click: cast.Id) needs { Everything } {
+    let menu = a.menu() ?? return
+    if a.panel.menu_item_at(menu, click) is .Some(at) { a.pick_in_menu(at) } else { let _ = a.toggle_menu() }
+}
+
+/// A key while the dropdown is open. False closes it, and lets the key do what it always does.
+priv fn App.key_in_menu(mut a: App, keys: Keys, marked: u64) -> bool needs { Everything } {
+    let count = (a.menu() ?? return false).items.len()
+    let to = match keys.key {
+        DOWN | TAB => (marked + 1) % count
+        UP => (marked + count - 1) % count
+        ENTER | KEYPAD_ENTER => {
+            a.pick_in_menu(marked)
+            return true
+        }
+        _ => {
+            a.close_menu()
+            return keys.key == ESCAPE
+        }
+    }
+    a.marked = .Some(to)
+    Cocoa.redraw(a.panel.menu, true)
+    true
+}
+
+priv fn App.remove_shortcut(mut a: App, target: Row) needs { Everything } {
+    // Empty, because `.None` would bring back the plugin's own.
+    a.choices.set_keys(target, if a.default_keys(target.key()).is_some() { .Some("") } else { .None })
+    if !(a.page is .Record(_)) { a.connect_shortcuts() }
+    a.finish("Shortcut removed")
+}
+
+pub fn App.save_alias(mut a: App, target: Row) needs { Everything } {
+    let alias = a.panel.query().trim().clone()
+    if a.choices.alias_owner(alias, target.key()).is_some() { return }
+    let had_one = !a.choices.alias(target.key()).is_empty()
+    a.choices.set_alias(target, alias)
+    if alias.is_empty() && !had_one {
+        a.go_back()
+    } else {
+        a.finish(if alias.is_empty() { "Alias removed" } else { "“$alias” finds ${target.item.title}" })
+    }
+}
+
+/// Enter while recording. Without another key it is no shortcut.
+pub fn App.pick_while_recording(mut a: App, row: Row) needs { Everything } {
+    if row.item.id != "spotlight" || !row.plugin.is_empty() {
+        a.set_note(NEEDS_MODIFIER)
+        return
+    }
+    let _ = cast.open("x-apple.systempreferences:com.apple.Keyboard-Settings.extension")
+    a.hide()
+}
+
+priv const NEEDS_MODIFIER: str = "Hold ⌘, ⌥ or ⌃ and press a key"
+
+priv fn App.set_note(mut a: App, text: str) needs { Cocoa } {
+    a.note = text.clone()
+    Cocoa.redraw(a.panel.list, true)
+}
+
+pub fn App.load_choices(mut a: App) needs { Everything } {
+    let loaded = Choices.load(a.choices_file)
+    a.is_choices_broken = loaded.is_none()
+    a.choices = loaded ?? Choices {}
+    if a.is_choices_broken { a.say("settings.json has a mistake in it, so your shortcuts are off") }
+}
+
+priv fn App.save_choices(mut a: App) -> bool needs { Everything } {
+    if a.is_choices_broken {
+        a.say("Not saved: fix or delete ~/.config/bloodline/settings.json, then Reload Plugins")
+        return false
+    }
+    let is_saved = a.choices.save(a.choices_file)
+    a.tell_plugins()
+    if !is_saved { a.say("Could not save the settings") }
+    is_saved
+}
+
+// Keys
+
+/// Sees each key before the search field does. False lets the field have it.
+pub fn App.key_down(mut a: App, event: cast.Id) -> bool needs { Everything } {
+    if !a.panel.is_visible() { return false }
+    let keys = Keys { key: Cocoa.key_code(event).to_u32(), modifiers: modifiers_of(Cocoa.modifier_flags(event)) }
+    if a.page.clone() is .Record(target) { return a.record(target, keys) }
+    if a.marked is .Some(at) { if keys.modifiers == 0 && a.key_in_menu(keys, at) { return true } }
+    a.number_at = 0
+    if keys.modifiers != CMD { return false }
+    let digit = digit_of(keys.key)
+    if digit != 0 {
+        a.pick_at(digit - 1)
+        return true
+    }
+    let text = Cocoa.characters(event) ?? return false
+    match cast.text_of(text) {
+        "k" => a.show_actions()
+        "p" => a.pin_selected()
+        "d" => return a.toggle_menu()
+        "," => a.show_settings()
+        _ => return false
+    }
+    true
+}
+
+priv fn App.pin_selected(mut a: App) needs { Everything } {
+    if a.page.clone() is .Actions(target) {
+        if a.back.any({ place => place.page is .Answer }) { return }
+        a.go_back()
+        a.toggle_pin(target)
+        return
+    }
+    if !(a.page is .Search) || a.list.selected >= a.list.rows.len() { return }
+    let row = a.list.rows[a.list.selected].clone()
+    if !row.plugin.is_empty() { a.toggle_pin(row) }
+}
+
+/// Holding cmd shows the numbers of the rows, after a moment so that cmd+C does not.
+pub fn App.modifiers_changed(mut a: App, event: cast.Id) needs { Everything } {
+    if !a.panel.is_visible() { return }
+    let held = modifiers_of(Cocoa.modifier_flags(event))
+    if a.page is .Record(_) {
+        if a.list.rows.is_empty() { return }
+        // Shows what is held so far.
+        a.list.rows[0].caps = modifier_caps(held)
+        if held == 0 { a.decorate_first() }
+        Cocoa.redraw(a.panel.list, true)
+        return
+    }
+    a.number_at = 0
+    if a.list.is_numbered { Cocoa.redraw(a.panel.list, true) }
+    a.list.is_numbered = false
+    if held == CMD && !(a.page is .Alias(_)) {
+        a.number_at = std.sys.Clock.now() + 300_000_000
+        a.wake(0.3)
+    }
+}
+
+priv fn App.decorate_first(mut a: App) needs { Cocoa, cast.Mac } {
+    let row = a.list.rows[0].clone()
+    a.decorate(mut row)
+    a.list.rows[0] = row
+}
+
+/// Takes the pressed keys as the shortcut of `target`, unless something speaks against it.
+priv fn App.record(mut a: App, target: Row, keys: Keys) -> bool needs { Everything } {
+    if !keys.is_usable() {
+        if keys.modifiers == 0 && keys.key == DELETE {
+            a.clear_recorded(target)
+            return true
+        }
+        // These still work the list.
+        if [ENTER, KEYPAD_ENTER, ESCAPE, TAB, UP, DOWN].any({ k => k == keys.key }) { return false }
+        a.set_note(NEEDS_MODIFIER)
+        return true
+    }
+    let text = keys.text() ?? {
+        a.set_note("This key cannot be used")
+        return true
+    }
+    let shown = joined(keys.caps())
+    let is_sure = a.unsure is .Some(before) && before == keys
+    a.unsure = .None
+    let key = target.key()
+    let owner = a.shortcuts.find_index { s => s.keys == keys && s.row.key() != key }
+    if owner is .Some(at) {
+        let row = a.shortcuts[at].row.clone()
+        if row.key() == toggle_row().key() {
+            a.set_note("$shown opens Bloodline")
+            return true
+        }
+        if !is_sure {
+            a.unsure = .Some(keys)
+            a.set_note("$shown is for ${row.item.title}. Press it again to take it")
+            return true
+        }
+        a.choices.set_keys(row, if a.default_keys(row.key()).is_some() { .Some("") } else { .None })
+    } else if keys.modifiers == CMD && keys.key != SPACE && !keys.is_function_key() && !is_sure {
+        a.unsure = .Some(keys)
+        a.set_note("Other apps would lose $shown. Press it again to use it")
+        return true
+    }
+    let .Some(handle) = register(keys, 0) else {
+        a.set_note("Another app has $shown")
+        return true
+    }
+    let _ = Cocoa.unregister_hotkey(handle)
+    // The same keys as without a choice are no choice.
+    let is_normal = a.default_keys(key) is .Some(normal) && normal == keys
+    a.choices.set_keys(target, if is_normal { .None } else { .Some(text) })
+    a.finish("$shown: ${target.item.title}")
+    true
+}
+
+/// Delete while recording: back to the normal keys, or none.
+priv fn App.clear_recorded(mut a: App, target: Row) needs { Everything } {
+    if !a.can_clear(target) { return }
+    if a.default_keys(target.key()).is_some() && a.is_chosen(target.key()) {
+        a.choices.set_keys(target, .None)
+        a.finish("Shortcut reset")
+    } else {
+        a.remove_shortcut(target)
+    }
+}

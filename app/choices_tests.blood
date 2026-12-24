@@ -1,0 +1,119 @@
+namespace bloodline
+
+priv fn choice_row(id: str) -> Row { Row { plugin: "p", item: cast.Item { id: id.clone(), title: "Title $id" } } }
+
+test "choices survive a restart" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c")?
+        let c = Choices {}
+        c.set_alias(choice_row("a \"quoted\""), "x")
+        c.set_keys(choice_row("b"), .Some("alt+b"))
+        c.set_picked("p", "one")
+        c.set_picked("p", "two")
+        c.set_setting("p", "keep", "1")
+        c.set_setting("p", "keep", "30")
+        c.set_setting("q", "keep", "7")
+        assert c.save("/c/settings.json")
+        let .Some(again) = Choices.load("/c/settings.json") else { assert false; return }
+        assert again.items.len() == 2
+        assert again.alias("p/a \"quoted\"") == "x"
+        assert (again.items[1].keys.clone() ?? "") == "alt+b"
+        assert again.items[1].title == "Title b"
+        assert again.picked("p") == "two" && again.picked("q") == "" && again.dropdowns.len() == 1
+        let chosen = again.chosen("p")
+        assert chosen.len() == 1 && chosen[0].setting == "keep" && chosen[0].choice == "30"
+    }
+}
+
+test "a missing file is empty and a broken one is not" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c")?
+        let .Some(none) = Choices.load("/c/settings.json") else { assert false; return }
+        assert none.items.is_empty()
+        std.sys.write_text("/c/settings.json", "{ \"items\": [")?
+        assert Choices.load("/c/settings.json").is_none()
+    }
+}
+
+test "a choice without anything in it is dropped" {
+    let c = Choices {}
+    c.set_alias(choice_row("a"), "x")
+    c.set_keys(choice_row("a"), .Some("alt+a"))
+    assert c.items.len() == 1
+    c.set_alias(choice_row("a"), "")
+    assert c.items.len() == 1
+    c.set_keys(choice_row("a"), .None)
+    assert c.items.is_empty()
+}
+
+test "aliases" {
+    let c = Choices {}
+    c.set_alias(choice_row("a"), "Dm")
+    assert (c.alias_owner("dM", "p/b") ?? "") == "Title a"
+    assert c.alias_owner("dm", "p/a").is_none()
+    assert (alias_score("Dm", "dm") ?? 0) > (alias_score("Dm", "d") ?? 0)
+    assert alias_score("dm", "dmx").is_none()
+    assert alias_score("dm", "").is_none()
+    assert alias_score("", "dm").is_none()
+}
+
+test "the user's shortcuts replace those of plugins, and there is always a way in" {
+    let defaults: Vec<Default> = [Default { row: choice_row("a"), keys: "alt+shift+v" }, Default { row: choice_row("b"), keys: "alt+space" }]
+    let c = Choices {}
+    let fresh = c.shortcuts(defaults)
+    // Bloodline has alt+space, so the plugin does not get it.
+    assert fresh.len() == 2
+    assert fresh[0].row.key() == toggle_row().key() && !fresh[0].is_chosen
+    assert fresh[1].row.item.id == "a"
+
+    c.set_keys(choice_row("a"), .Some(""))
+    assert c.shortcuts(defaults).len() == 1
+    c.set_keys(choice_row("z"), .Some("alt+shift+v"))
+    c.set_keys(choice_row("a"), .None)
+    let taken = c.shortcuts(defaults)
+    assert taken.len() == 2
+    assert taken[1].row.item.id == "z" && taken[1].is_chosen
+
+    for bad in ["", "nonsense"] {
+        c.set_keys(toggle_row(), .Some(bad.clone()))
+        assert (c.shortcuts([])[0].keys.text() ?? "") == "alt+space"
+    }
+    c.set_keys(toggle_row(), .Some("cmd+space"))
+    assert (c.shortcuts([])[0].keys.text() ?? "") == "cmd+space"
+}
+
+test "pins come first, in their own list, and stay when the plugin forgets them" {
+    let c = Choices {}
+    c.set_pin(choice_row("home"), .Home)
+    c.set_pin(choice_row("late"), .List)
+    c.set_pin(choice_row("early"), .List)
+    let opening: Vec<Row> = [choice_row("x"), choice_row("home")]
+    c.add_pins("", "", mut opening)
+    assert opening.len() == 2 && opening[1].item.score > 10_000
+
+    let listed: Vec<Row> = [choice_row("x"), choice_row("early")]
+    c.add_pins("p", "", mut listed)
+    assert listed.len() == 3
+    assert listed[2].item.id == "late" && listed[2].item.score > listed[1].item.score && listed[1].item.score > 10_000
+
+    let filtered: Vec<Row> = []
+    c.add_pins("p", "earl", mut filtered)
+    assert filtered.len() == 1 && filtered[0].item.id == "early"
+    let typed: Vec<Row> = []
+    c.add_pins("", "home", mut typed)
+    c.add_pins("other", "", mut typed)
+    assert typed.is_empty()
+
+    c.set_alias(choice_row("named"), "n")
+    assert c.pins("p").len() == 4 && c.pins("q").is_empty()
+    c.set_pin(choice_row("home"), .No)
+    assert c.items.len() == 3 && !c.is_pinned("p/home") && !c.is_pinned("p/named")
+}
+
+test "settings from before there were pins still load" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/s.json", "{\"items\":[{\"plugin\":\"p\",\"id\":\"a\",\"title\":\"A\",\"subtitle\":\"\",\"icon\":\"\",\"learn\":false,\"alias\":\"c\",\"keys\":null}]}")?
+        let .Some(c) = Choices.load("/s.json") else { assert false; return }
+        assert c.alias("p/a") == "c" && !c.is_pinned("p/a")
+    }
+}

@@ -1,0 +1,9 @@
+namespace define
+
+test "reads the meanings" {
+    let text = r#"[{"word":"hi","meanings":[{"partOfSpeech":"noun","definitions":[{"definition":"A greeting."},{"definition":"Another."}]}]}]"#
+    let rows = meanings(text)?
+    assert rows.len() == 2
+    assert rows[0].title == "A greeting."
+    assert rows[0].subtitle == "noun"
+}

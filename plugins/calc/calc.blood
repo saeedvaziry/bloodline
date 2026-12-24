@@ -1,0 +1,22 @@
+namespace calc
+
+/// Shows the result while you type a calculation. Enter copies it.
+layer Calc: cast.Plugin needs { cast.Mac } {
+    fn info() -> cast.Info { cast.Info { name: "Calculator" } }
+
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        if !is_calculation(query) { return }
+        let result = show(evaluate(query) ?? return)
+        out.items.push(cast.Item { id: result.clone(), title: result, subtitle: "Copy result", icon: "equal", score: 5000 })
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        cast.copy(id)
+        out.toast = "Copied $id"
+    }
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { cast.Mac, Calc } { cast.serve(state, op, input, mut out) }
+}

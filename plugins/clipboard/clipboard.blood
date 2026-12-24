@@ -1,0 +1,203 @@
+namespace clipboard
+
+/// Keeps the texts and pictures you copied, for as many days as the user wants. Enter copies one again. `history.blood` has
+/// what is on disk.
+layer Clipboard: cast.Plugin needs { cast.Mac, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "Clipboard",
+            commands: [
+                cast.Item { id: "open", title: "Clipboard History", subtitle: "cb", icon: "clipboard" }
+                cast.Item { id: "clear", title: "Clear Clipboard History", subtitle: "Clipboard", icon: "trash" }
+            ],
+            keyword: "cb",
+            settings: [
+                cast.Setting {
+                    id: "keep",
+                    title: "Keep History",
+                    icon: "clock.arrow.circlepath",
+                    choices: [
+                        cast.DropdownItem { id: UNTIL_QUIT.clone(), title: "Until Bloodline Quits", icon: "power" }
+                        cast.DropdownItem { id: "1", title: "1 Day", icon: "calendar" }
+                        cast.DropdownItem { id: "3", title: "3 Days", icon: "calendar" }
+                        cast.DropdownItem { id: "7", title: "7 Days", icon: "calendar" }
+                        cast.DropdownItem { id: "30", title: "30 Days", icon: "calendar" }
+                        cast.DropdownItem { id: "90", title: "90 Days", icon: "calendar" }
+                    ],
+                    normal: "7",
+                }
+            ],
+            hotkeys: [cast.Hotkey { keys: "alt+shift+v", id: "open" }],
+            every: 0.5,
+        }
+    }
+
+    fn start(mut me: cast.Memory) {
+        load(mut me)
+        let before = me.items.clone()
+        remember(mut me)
+        // What is still on the clipboard from last time was not copied just now.
+        let was_there = !me.items.is_empty() && before.any({ item => item.id == me.items[me.items.len() - 1].id })
+        if was_there { me.items = before }
+        let _ = save(me)
+    }
+
+    fn tick(mut me: cast.Memory, mut out: cast.Reply) {
+        remember(mut me)
+        keep_up(mut me)
+    }
+
+    /// The keyword gives the core all of the history. Pinned items that are no longer in it are added by the core.
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        if !query.starts_with("cb ") { return }
+        let wanted = query[3..].trim().lower()
+        let age: i64 = 0
+        for i in 0..me.items.len() {
+            let copied = me.items[me.items.len() - 1 - i].clone()
+            age += 1
+            let text = if is_picture(copied.id) { copied.title.lower() } else { copied.id.lower() }
+            if !text.contains(wanted) { continue }
+            copied.score = 1000 - age
+            out.items.push(move copied)
+        }
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        if id == "open" {
+            out.query = .Some("cb ")
+            return
+        }
+        // There is no way back from this one, so it takes a second Enter.
+        if id == "clear" {
+            out.items.push(cast.Item { id: "clear all", title: "Delete everything that is not pinned", subtitle: "Esc to cancel", icon: "trash" })
+            return
+        }
+        if id == "clear all" {
+            out.toast = if clear(mut me) { "History cleared" } else { NOT_SAVED }
+            return
+        }
+        if is_picture(id) {
+            out.toast = if cast.copy_image(id) { "Copied" } else { "This picture is gone" }
+            return
+        }
+        cast.copy(id)
+        out.toast = "Copied"
+    }
+
+    /// A pinned item stays, because the core would still show it.
+    fn actions(mut me: cast.Memory, id: str, mut out: Vec<cast.Action>) {
+        if me.items.any({ item => item.id == id }) && !me.is_pinned(id) { out.push(cast.Action { id: "forget", title: "Delete from History", icon: "trash" }) }
+    }
+
+    fn act(mut me: cast.Memory, id: str, action: str, mut out: cast.Reply) {
+        forget(mut me, id)
+        if !save(me) { out.toast = NOT_SAVED.clone() }
+        out.then = .Search
+    }
+
+    fn preview(mut me: cast.Memory, id: str, mut out: cast.Preview) {
+        if is_picture(id) {
+            let bytes = std.sys.Fs.read(id) ?? {
+                out.text = "This picture is gone"
+                return
+            }
+            out.image = id.clone()
+            if png_size(bytes) is .Some(size) { out.details.push(cast.Detail { label: "Size", value: "${size.width} × ${size.height}" }) }
+            out.details.push(cast.Detail { label: "File", value: cast.file_size(bytes.len()) })
+        } else {
+            out.text = id.clone()
+            out.details.push(cast.Detail { label: "Characters", value: "${count(id)}" })
+            out.details.push(cast.Detail { label: "Lines", value: "${id.trim().lines().len()}" })
+        }
+        for item in me.items {
+            // `score` holds when it was copied.
+            if item.id == id { out.details.push(cast.Detail { label: "Copied", value: cast.ago(cast.seconds() - item.score) }) }
+        }
+    }
+}
+
+priv const NOT_SAVED: str = "Could not delete it from the disk"
+
+priv const BIGGEST: u64 = 40_000_000
+
+priv fn remember(mut me: cast.Memory) needs { cast.Mac, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let count = "${cast.clipboard_count()}"
+    if (me.vars.lookup("count") ?? "") == count { return }
+    me.vars.insert("count", count)
+    let text = cast.clipboard() ?? ""
+    // Office apps add a picture to text, and browsers add a link to a picture.
+    if text.trim().is_empty() || text.starts_with("http") {
+        if cast.clipboard_image() is .Some(png) {
+            add_picture(mut me, png)
+            return
+        }
+    }
+    add_text(mut me, text)
+}
+
+pub fn add_text(mut me: cast.Memory, text: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if text.trim().is_empty() || text.len() > 100_000 { return }
+    add(mut me, cast.Item { id: text.clone(), title: first_line(text), icon: "doc.on.clipboard" })
+}
+
+pub fn add_picture(mut me: cast.Memory, png: [u8]) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    if png.len() > BIGGEST { return }
+    let size = png_size(png) ?? return
+    // Named after what is in it, so copying it again gives the same item.
+    let hash = std.hash.Xxh64.new(0)
+    hash.update(png)
+    let path = "${folder()}/${hash.finish()}-${png.len()}.png"
+    try {
+        std.sys.Fs.make_dir_all(folder())?
+        if !std.sys.Fs.exists(path)? { cast.write_private(path, png)? }
+    } catch {
+        std.sys.IoError { .. } => return
+    }
+    add(mut me, cast.Item { id: path.clone(), title: "Image, ${size.width} × ${size.height}", icon: path })
+}
+
+/// Puts `item` in the history as the newest, and drops the oldest if it gets too big.
+priv fn add(mut me: cast.Memory, move item: cast.Item) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    item.score = cast.seconds()
+    item.preview = true
+    let id = item.id.clone()
+    me.items.retain { old => old.id != id }
+    me.items.push(move item)
+    shrink(mut me)
+    let _ = save(me)
+}
+
+/// The id of a picture is its path. The id of a text is the text.
+pub fn is_picture(id: str) -> bool needs { std.sys.Env } { id.starts_with("${folder()}/") && id.ends_with(".png") && !id.contains("\n") }
+
+@derive(Copy)
+pub struct PictureSize { width: u64, height: u64 }
+
+/// Reads the size from the start of a PNG file. `.None` if it is something else.
+pub fn png_size(png: [u8]) -> Option<PictureSize> {
+    if png.len() < 24 || png[1] != 'P' || png[2] != 'N' || png[3] != 'G' { return .None }
+    let width: u64 = 0
+    let height: u64 = 0
+    for i in 16..20 {
+        width = width * 256 + png[i].to_u64()
+        height = height * 256 + png[i + 4].to_u64()
+    }
+    .Some(PictureSize { width, height })
+}
+
+priv fn first_line(text: str) -> str {
+    let clean = text.trim()
+    let line = clean[..clean.find("\n") ?? clean.len()]
+    line[..line.floor_char_boundary(std.num.min(line.len(), 200))].clone()
+}
+
+priv fn count(text: str) -> u64 {
+    let length: u64 = 0
+    for _ in text.chars() { length += 1 }
+    length
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Host, cast.Mac, Clipboard } { cast.serve(state, op, input, mut out) }
+}

@@ -1,0 +1,161 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release (X.Y.Z)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY || secrets.SPARKLE_PUBLIC_ED_KEY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        env:
+          RAW_VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          VERSION="${RAW_VERSION#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version must be X.Y.Z, not $RAW_VERSION"
+            exit 1
+          fi
+          {
+            echo "APP_VERSION=$VERSION"
+            echo "BUILD_NUMBER=$GITHUB_RUN_NUMBER"
+            echo "TAG=v$VERSION"
+            echo "ZIP=Bloodline-$VERSION.zip"
+            echo "DMG=Bloodline-$VERSION.dmg"
+          } >> "$GITHUB_ENV"
+
+      - name: Check credentials
+        env:
+          DEVELOPER_ID_APPLICATION_CERTIFICATE: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE }}
+          DEVELOPER_ID_APPLICATION_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+        run: |
+          MISSING=0
+          for NAME in DEVELOPER_ID_APPLICATION_CERTIFICATE DEVELOPER_ID_APPLICATION_PASSWORD KEYCHAIN_PASSWORD \
+            APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD SPARKLE_PRIVATE_ED_KEY SPARKLE_PUBLIC_ED_KEY; do
+            if [[ -z "${!NAME}" ]]; then
+              echo "::error::$NAME is not set. See docs/RELEASING.md"
+              MISSING=1
+            fi
+          done
+          exit "$MISSING"
+
+      - name: Import signing certificate
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/release.keychain-db"
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' '/Developer ID Application/ { print $2; exit }')"
+          if [[ -z "$IDENTITY" ]]; then
+            echo "::error::The certificate has no Developer ID Application identity"
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Install the toolchain
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          brew install mise
+          mise trust
+          mise install
+
+      - name: Test
+        run: |
+          mise exec -- blood check
+          mise exec -- blood test
+
+      - name: Build and sign
+        run: scripts/build.sh
+
+      - name: Notarize and package
+        run: |
+          notarize() {
+            local RESULT ID
+            RESULT="$(xcrun notarytool submit "$1" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait --output-format json)" || true
+            echo "$RESULT"
+            if [[ "$(jq -r .status <<< "$RESULT")" != "Accepted" ]]; then
+              ID="$(jq -r '.id // empty' <<< "$RESULT")"
+              [[ -z "$ID" ]] || xcrun notarytool log "$ID" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD"
+              echo "::error::Notarization of $1 failed"
+              return 1
+            fi
+          }
+          cd dist
+          ditto -c -k --keepParent "Bloodline.app" "$ZIP"
+          notarize "$ZIP"
+          xcrun stapler staple "Bloodline.app"
+          spctl --assess --type exec --verbose=2 "Bloodline.app"
+          rm "$ZIP"
+          ditto -c -k --keepParent "Bloodline.app" "$ZIP"
+
+          mkdir "$RUNNER_TEMP/dmg"
+          ditto "Bloodline.app" "$RUNNER_TEMP/dmg/Bloodline.app"
+          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
+          hdiutil create -volname "Bloodline" -srcfolder "$RUNNER_TEMP/dmg" -format UDZO "$DMG"
+          codesign --sign "$SIGN_IDENTITY" --timestamp "$DMG"
+          notarize "$DMG"
+          xcrun stapler staple "$DMG"
+
+      - name: Create the update feed
+        env:
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+        run: |
+          mkdir "$RUNNER_TEMP/appcast"
+          cp "dist/$ZIP" "$RUNNER_TEMP/appcast/"
+          printf '%s' "$SPARKLE_PRIVATE_ED_KEY" | "$(mise where github:sparkle-project/Sparkle)/bin/generate_appcast" \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/" \
+            --link "https://github.com/$GITHUB_REPOSITORY" \
+            -o dist/appcast.xml "$RUNNER_TEMP/appcast"
+          if ! grep -q 'sparkle:edSignature' dist/appcast.xml; then
+            echo "::error::The update is not signed. Check that the two Sparkle keys belong together"
+            exit 1
+          fi
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          gh release create "$TAG" "$DMG" "$ZIP" appcast.xml \
+            --title "Bloodline $APP_VERSION" --target "$GITHUB_SHA" --generate-notes
+
+      - name: Remove the keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true

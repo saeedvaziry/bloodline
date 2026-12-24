@@ -1,0 +1,121 @@
+namespace cast
+
+/// Says what it was told, in the preview.
+layer Echo: Plugin {
+    fn info() -> Info { Info { name: "Echo" } }
+    fn preview(mut me: Memory, id: str, mut out: Preview) {
+        out.text = if me.is_pinned(id) { "$id is pinned" } else { "$id is not" }
+        out.details.push(Detail { label: "a", value: "b" })
+    }
+}
+
+/// What the plugin answers, as the core gets it.
+priv fn asked<T: bind.Pack>(state: u64, op: u32, input: [u8]) -> Option<T> needs { Plugin } {
+    let none: Vec<u8> = []
+    let bytes: Vec<u8> = Vec.zeroed_u8(serve(state, op, input, mut none))
+    let _ = serve(state, READ, "", mut bytes)
+    unpacked<T>(bytes)
+}
+
+priv fn started(known: Known) -> u64 needs { Plugin } {
+    let none: Vec<u8> = []
+    serve(0, START, packed(known), mut none)
+}
+
+priv fn tell(state: u64, known: Known) needs { Plugin } {
+    let none: Vec<u8> = []
+    let _ = serve(state, KNOWN, packed(known), mut none)
+}
+
+priv fn shown(state: u64, id: str) -> str needs { Plugin } {
+    let preview = asked<Preview>(state, PREVIEW, id) ?? Preview {}
+    assert preview.details[0].value == "b"
+    preview.text.clone()
+}
+
+/// Has one action, which says what it was given.
+layer Doer: Plugin {
+    fn info() -> Info { Info { name: "Doer" } }
+    fn actions(mut me: Memory, id: str, mut out: Vec<Action>) { out.push(Action { id: "copy", title: "Copy $id" }) }
+    fn act(mut me: Memory, id: str, action: str, mut out: Reply) { out.toast = "$action $id" }
+}
+
+test "actions are listed, and get the item that they are for" {
+    provide { Doer } {
+        let state = started(Known {})
+        let actions = asked<Vec<Action>>(state, ACTIONS, "x") ?? []
+        assert actions.len() == 1 && actions[0].title == "Copy x"
+        let done = asked<Reply>(state, ACT, packed(Act { id: "two\nlines", action: "copy" })) ?? Reply {}
+        assert done.toast == "copy two\nlines"
+    }
+}
+
+test "a plugin knows its pins from the start, and hears about new ones" {
+    provide { Echo } {
+        let state = started(Known { pins: .Some(["x", "two\nlines"]) })
+        assert shown(state, "two\nlines") == "two\nlines is pinned"
+        assert shown(state, "y") == "y is not"
+        tell(state, Known { pins: .Some([]) })
+        assert shown(state, "x") == "x is not"
+        tell(state, Known {})
+        assert shown(state, "x") == "x is pinned" // Not known, so to be safe.
+    }
+}
+
+/// Says what is picked, and what came from the web.
+layer Finder: Plugin {
+    fn info() -> Info {
+        let both: Vec<DropdownItem> = [DropdownItem { id: "a", title: "A" }, DropdownItem { id: "b", title: "B" }]
+        Info { name: "Finder", dropdown: both.clone(), settings: [Setting { id: "size", title: "Size", choices: both, normal: "b" }] }
+    }
+    fn search(mut me: Memory, query: str, mut out: Reply) {
+        out.columns = 4
+        out.fetch.push(Fetch { id: query.clone(), url: "https://example.com/${me.dropdown}" })
+    }
+    fn run(mut me: Memory, id: str, mut out: Reply) { out.toast = me.setting(id) }
+    fn fetched(mut me: Memory, id: str, got: Fetched, mut out: Reply) { out.toast = "$id ${got.status} ${got.file}" }
+}
+
+test "the first of the dropdown is picked until the user picks another" {
+    provide { Finder } {
+        let state = started(Known {})
+        let first = asked<Reply>(state, SEARCH, "q") ?? Reply {}
+        assert first.columns == 4 && first.fetch[0].id == "q" && first.fetch[0].url.ends_with("/a")
+        tell(state, Known { dropdown: "b" })
+        assert (asked<Reply>(state, SEARCH, "q") ?? Reply {}).fetch[0].url.ends_with("/b")
+        tell(state, Known { dropdown: "gone" })
+        assert (asked<Reply>(state, SEARCH, "q") ?? Reply {}).fetch[0].url.ends_with("/a")
+    }
+}
+
+test "a setting has its normal choice until the user picks another, and none if nobody knows" {
+    provide { Finder } {
+        let state = started(Known { settings: .Some([]) })
+        assert size(state) == "b"
+        tell(state, Known { settings: .Some([Chosen { setting: "size", choice: "a" }]) })
+        assert size(state) == "a"
+        tell(state, Known { settings: .Some([Chosen { setting: "size", choice: "gone" }]) })
+        assert size(state) == "b"
+        tell(state, Known {})
+        assert size(state) == ""
+    }
+}
+
+priv fn size(state: u64) -> str needs { Plugin } { (asked<Reply>(state, RUN, "size") ?? Reply {}).toast.clone() }
+
+test "a plugin gets what it fetched, and the panel stays" {
+    provide { Finder } {
+        let got = Arrival { id: "q", got: Fetched { status: 200, file: "/x" } }
+        let reply = asked<Reply>(started(Known {}), FETCHED, packed(got)) ?? Reply {}
+        assert reply.toast == "q 200 /x" && reply.then == .Stay
+    }
+}
+
+test "only a good answer has a text" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/x", "hi")?
+        assert (Fetched { status: 200, file: "/x" }.text() ?? "") == "hi"
+        assert Fetched { status: 404, file: "/x" }.text().is_none()
+        assert Fetched { status: 0 }.text().is_none()
+    }
+}

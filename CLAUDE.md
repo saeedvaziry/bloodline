@@ -1,0 +1,42 @@
+# Bloodline
+
+A macOS launcher in Blood. The core is a panel, its shortcuts and a loader. Everything else is a plugin. `README.md` has the
+layout. Load the `blood` skill before you write Blood.
+
+## Every feature is a building block
+
+Whatever we build for the app must also be there for plugins, the ones we ship and the ones users make. So before you write a
+feature, split it:
+
+| Part | Where |
+|---|---|
+| What the feature is about: emoji, the clipboard, apps | A plugin in `plugins/` |
+| What it needs from the panel or the system, and no plugin can do yet: a preview, a pin, typing into an app | The core in `app/`, offered through `kit/plugin.blood` |
+| What it computes, and others could use: matching words, showing a size | A function in `kit/` |
+
+- **Name it for what it does, not for who asked first.** Emoji needed `Reply.insert`, which types any text. It did not get a
+  `paste_emoji`.
+- **The core knows no plugin by name.** No `if plugin == "clipboard"` in `app/`.
+- **Our plugins use only the API that users have.** If one needs a trick, the API lacks something: add it there.
+- **Make it the smallest thing that works for a second, different plugin.** Think of that plugin before you settle the shape. Do not
+  add options that nobody uses yet.
+- **It costs nothing to those who do not use it.** New fields have a default, and new functions in `Plugin` have an empty body.
+- **Ask the plugin late.** What only one row needs, such as a preview or its actions, is asked when that row needs it, not in `search`.
+
+A new building block is done when:
+
+1. A plugin in `plugins/` or `examples/` uses it.
+2. It has a test in `kit/` or `app/`.
+3. `agents/skills/bloodline-plugin/SKILL.md` explains it, because most plugins are made by AI. The README does if users see it.
+4. `ABI` in `kit/plugin.blood` went up, if a packed struct or an operation changed.
+
+In the report, say what the user gets and what plugins get.
+
+## After every change
+
+1. `blood check`, `blood test` and `blood lint` are clean.
+2. Stop the running app, the installed one too, and only then build: `pkill -x Bloodline`, then `./scripts/build.sh`. A build under a running
+   app has failed to sign.
+3. If the build worked, `open dist/Bloodline.app`.
+
+The user tries out the app in person: no VM. Say what you could not check.

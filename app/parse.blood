@@ -1,0 +1,20 @@
+namespace bloodline
+
+@derive(Copy)
+pub struct Color { red: f64, green: f64, blue: f64 }
+
+/// Reads `"#RRGGBB"`.
+pub fn parse_color(text: str) -> Color fails { NotFound } {
+    if text.len() != 7 || text.byte(0) != '#' { fail NotFound {} }
+    Color { red: hex(text, 1)?, green: hex(text, 3)?, blue: hex(text, 5)? }
+}
+
+priv fn hex(text: str, at: u64) -> f64 fails { NotFound } {
+    let value: u64 = 0
+    for i in at..at + 2 {
+        let b = text.byte(i)
+        let digit: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else { fail NotFound {} }
+        value = value * 16 + digit.to_u64()
+    }
+    value.to_f64() / 255.0
+}

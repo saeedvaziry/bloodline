@@ -1,0 +1,215 @@
+namespace bloodline
+
+/// The core's own rows belong to this "plugin". No real one can have the name.
+pub const CORE: str = "."
+
+/// What the user chose for one item: an alias, a shortcut or a pin.
+@derive(std.Json)
+pub struct Choice {
+    plugin: str
+    id: str
+    /// How the row looks, because it has to be shown even if the plugin does not offer it.
+    title: str
+    subtitle: str
+    icon: str
+    learn: bool
+    alias: str
+    /// `"alt+d"`. Empty takes away the one that the plugin gave it, and `.None` leaves that as it is.
+    keys: Option<str>
+    is_pinned: bool = false
+    /// Pinned in the list of the plugin's keyword, and not on the opening page.
+    is_in_list: bool = false
+    preview: bool = false
+}
+
+/// Everything that the settings change.
+@derive(std.Json)
+pub struct Choices { items: Vec<Choice> = [], dropdowns: Vec<Picked> = [], settings: Vec<Changed> = [] }
+
+/// What the user picked for a setting of a plugin.
+@derive(std.Json)
+pub struct Changed { plugin: str, setting: str, choice: str }
+
+/// What is picked in the dropdown of a plugin.
+@derive(std.Json)
+pub struct Picked { plugin: str, id: str }
+
+/// Empty if the user never picked something.
+pub fn Choices.picked(c: Choices, plugin: str) -> str {
+    for d in c.dropdowns { if d.plugin == plugin { return d.id.clone() } }
+    ""
+}
+
+pub fn Choices.set_picked(mut c: Choices, plugin: str, id: str) {
+    c.dropdowns.retain { d => d.plugin != plugin }
+    c.dropdowns.push(Picked { plugin: plugin.clone(), id: id.clone() })
+}
+
+pub fn Choices.set_setting(mut c: Choices, plugin: str, setting: str, choice: str) {
+    c.settings.retain { s => s.plugin != plugin || s.setting != setting }
+    c.settings.push(Changed { plugin: plugin.clone(), setting: setting.clone(), choice: choice.clone() })
+}
+
+/// What the user picked for the settings of `plugin`, and nothing about the others.
+pub fn Choices.chosen(c: Choices, plugin: str) -> Vec<cast.Chosen> {
+    [cast.Chosen { setting: s.setting.clone(), choice: s.choice.clone() } for s in c.settings if s.plugin == plugin]
+}
+
+pub fn Choice.key(c: Choice) -> str { "${c.plugin}/${c.id}" }
+
+pub fn Choice.row(c: Choice) -> Row {
+    Row {
+        plugin: c.plugin.clone(),
+        item: cast.Item { id: c.id.clone(), title: c.title.clone(), subtitle: c.subtitle.clone(), icon: c.icon.clone(), learn: c.learn, preview: c.preview },
+    }
+}
+
+/// No file is no choices. `.None` if there is one that cannot be read.
+pub fn Choices.load(path: str) -> Option<Choices> needs { std.sys.Fs } {
+    try {
+        if !std.sys.Fs.exists(path)? { return .Some(Choices {}) }
+        .Some(std.json.decode<Choices>(std.sys.Fs.read_text(path)?)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+        std.json.Bad { .. } => .None
+    }
+}
+
+pub fn Choices.save(c: Choices, path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let text = std.json.format_pretty(std.json.encode(c))?
+        cast.write_private(path, std.bytes.of_str(text))? // Pinned texts are in it.
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        std.json.Bad { .. } => false
+    }
+}
+
+/// The choice for `row`, which is made if there is none.
+priv fn Choices.at(mut c: Choices, row: Row) -> u64 {
+    let key = row.key()
+    if c.items.find_index({ i => i.key() == key }) is .Some(at) { return at }
+    c.items.push(Choice {
+        plugin: row.plugin.clone(), id: row.item.id.clone(), title: row.item.title.clone(), subtitle: row.item.subtitle.clone(),
+        icon: row.item.icon.clone(), learn: row.item.learn, preview: row.item.preview, alias: "", keys: .None,
+    })
+    c.items.len() - 1
+}
+
+pub fn Choices.set_alias(mut c: Choices, row: Row, alias: str) {
+    let at = c.at(row)
+    c.items[at].alias = alias.clone()
+    c.forget_empty()
+}
+
+pub fn Choices.set_keys(mut c: Choices, row: Row, move keys: Option<str>) {
+    let at = c.at(row)
+    c.items[at].keys = keys
+    c.forget_empty()
+}
+
+priv fn Choices.forget_empty(mut c: Choices) { c.items.retain { i => !i.alias.is_empty() || i.keys.is_some() || i.is_pinned } }
+
+/// Where a row is pinned: nowhere, on the opening page, or in the list of its plugin's keyword.
+@derive(Copy, Eq)
+pub enum Pin { No, Home, List }
+
+pub fn Choices.set_pin(mut c: Choices, row: Row, pin: Pin) {
+    let at = c.at(row)
+    c.items[at].is_pinned = pin != .No
+    c.items[at].is_in_list = pin == .List
+    c.forget_empty()
+}
+
+pub fn Choices.is_pinned(c: Choices, key: str) -> bool { c.items.any({ i => i.is_pinned && i.key() == key }) }
+
+/// The ids that a plugin has to keep, because the user did something with them.
+pub fn Choices.pins(c: Choices, plugin: str) -> Vec<str> { [i.id.clone() for i in c.items if i.plugin == plugin] }
+
+/// Puts pinned rows first, in the order in which they were pinned, and adds those that the plugin no longer
+/// offers. `list` is the plugin whose keyword is typed, or nothing, and `words` is what follows it.
+pub fn Choices.add_pins(c: Choices, list: str, words: str, mut rows: Vec<Row>) {
+    let score = PINNED
+    for i in c.items {
+        // On the opening page they are for quick access. Among matches they would be in the way.
+        let is_here = if list.is_empty() { !i.is_in_list && words.is_empty() } else { i.is_in_list && i.plugin == list }
+        if !i.is_pinned || !is_here { continue }
+        let key = i.key()
+        score -= 1
+        if rows.find_index({ r => r.key() == key }) is .Some(at) {
+            rows[at].item.score = score
+        } else if cast.score(words, i.title).is_some() || (!is_picture(i.id) && i.id.lower().contains(words.lower())) {
+            let row = i.row()
+            row.item.score = score
+            rows.push(move row)
+        }
+    }
+}
+
+priv const PINNED: i64 = 100_000
+
+pub fn Choices.alias(c: Choices, key: str) -> str {
+    for i in c.items { if i.key() == key { return i.alias.clone() } }
+    ""
+}
+
+/// The title of another item than `key` that has this alias.
+pub fn Choices.alias_owner(c: Choices, alias: str, key: str) -> Option<str> {
+    if alias.is_empty() { return .None }
+    for i in c.items { if i.alias.lower() == alias.lower() && i.key() != key { return .Some(i.title.clone()) } }
+    .None
+}
+
+/// How well a query matches an alias. All of it beats everything else in the list.
+pub fn alias_score(alias: str, query: str) -> Option<i64> {
+    if alias.is_empty() || query.is_empty() { return .None }
+    if alias.lower() == query.lower() { return .Some(10_000) }
+    if alias.lower().starts_with(query.lower()) { .Some(950) } else { .None }
+}
+
+/// Keys that run an item.
+pub struct Shortcut {
+    row: Row
+    keys: Keys
+    /// Whether the user chose them.
+    is_chosen: bool
+    /// What macOS calls it. 0 if it is not registered.
+    handle: u64 = 0
+}
+
+/// The row that stands for opening the panel.
+pub fn toggle_row() -> Row {
+    Row { plugin: CORE.clone(), item: cast.Item { id: TOGGLE.clone(), title: "Open Bloodline", subtitle: "Bloodline", icon: "command" } }
+}
+
+pub const TOGGLE: str = "toggle"
+pub const TOGGLE_KEYS: str = "alt+space"
+
+/// What a plugin asks for in its `info`.
+pub struct Default { row: Row, keys: str }
+
+/// Which keys run what: the way in first, then what the user chose, then what plugins ask for. The first one gets the keys.
+pub fn Choices.shortcuts(c: Choices, defaults: Vec<Default>) -> Vec<Shortcut> {
+    let found: Vec<Shortcut> = []
+    let way_in = toggle_row()
+    let chosen = ""
+    for i in c.items { if i.key() == way_in.key() { chosen = i.keys.clone() ?? "" } }
+    // Never without keys, or there would be no way in to fix it.
+    if !add_shortcut(mut found, way_in, chosen, true) { let _ = add_shortcut(mut found, way_in, TOGGLE_KEYS, false) }
+    for i in c.items {
+        if i.key() != way_in.key() { let _ = add_shortcut(mut found, i.row(), i.keys.clone() ?? "", true) }
+    }
+    for d in defaults {
+        if !c.items.any({ i => i.key() == d.row.key() && i.keys.is_some() }) { let _ = add_shortcut(mut found, d.row, d.keys, false) }
+    }
+    found
+}
+
+priv fn add_shortcut(mut found: Vec<Shortcut>, row: Row, text: str, is_chosen: bool) -> bool {
+    let keys = parse_hotkey(text) ?? return false
+    if found.any({ s => s.keys == keys }) { return false }
+    found.push(Shortcut { row: row.clone(), keys, is_chosen })
+    true
+}

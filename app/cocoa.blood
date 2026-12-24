@@ -1,0 +1,396 @@
+namespace bloodline
+
+@derive(Copy) @repr(C)
+pub struct Point { x: f64, y: f64 }
+@derive(Copy) @repr(C)
+pub struct Size { width: f64, height: f64 }
+@derive(Copy) @repr(C)
+pub struct Rect { x: f64, y: f64, width: f64, height: f64 }
+
+/// Carbon's `EventTypeSpec` and `EventHotKeyID`.
+@derive(Copy) @repr(C)
+pub struct EventType { class: u32, kind: u32 }
+@derive(Copy) @repr(C)
+pub struct HotkeyId { signature: u32, id: u32 }
+
+/// The runtime's `objc_super`.
+@derive(Copy) @repr(C)
+pub struct Parent { object: u64, class: u64 }
+
+/// The Objective-C runtime, AppKit and Carbon. `cast.Mac` has the rest.
+pub extern service Cocoa {
+    // Runtime
+    fn sel(name: std.ffi.CStr) -> u64 = "sel_registerName";
+    fn find_class(name: std.ffi.CStr) -> Option<cast.Id> = "objc_getClass";
+    fn new_class(parent: cast.Id, name: std.ffi.CStr, extra: u64) -> cast.Id = "objc_allocateClassPair";
+    fn register_class(cls: cast.Id) = "objc_registerClassPair";
+    fn add_method(cls: cast.Id, sel: u64, body: u64, types: std.ffi.CStr) -> bool = "class_addMethod";
+    fn add_ivar(cls: cast.Id, name: std.ffi.CStr, size: u64, log2_align: u8, types: std.ffi.CStr) -> bool = "class_addIvar";
+    fn set_ivar(object: cast.Id, name: std.ffi.CStr, value: u64) -> u64 = "object_setInstanceVariable";
+    fn get_ivar(object: cast.Id, name: std.ffi.CStr, mut value: u64) -> u64 = "object_getInstanceVariable";
+    fn retain(object: cast.Id) -> cast.Id = "objc_retain";
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush";
+    fn pool_pop(pool: u64) = "objc_autoreleasePoolPop";
+    @objc_class("NSObject") fn ns_object() -> cast.Id;
+    @objc_class("NSMutableDictionary") fn ns_dictionary() -> cast.Id;
+    @objc("dictionary") fn dictionary(cls: cast.Id) -> cast.Id;
+    @objc("setObject:forKey:") fn put(dictionary: cast.Id, object: cast.Id, key: cast.Id);
+
+    // Sparkle
+    @objc("alloc") fn alloc_updater(cls: cast.Id) -> cast.Id;
+    @objc("initWithStartingUpdater:updaterDelegate:userDriverDelegate:")
+    fn init_updater(updater: cast.Id, start: bool, delegate: Option<cast.Id>, driver: Option<cast.Id>) -> cast.Id;
+    @objc("checkForUpdates:") fn check_for_updates(updater: cast.Id, sender: Option<cast.Id>);
+
+    // Application
+    @objc_class("NSApplication") fn ns_application() -> cast.Id;
+    @objc("sharedApplication") fn shared_application(cls: cast.Id) -> cast.Id;
+    @objc("setDelegate:") fn set_delegate(object: cast.Id, delegate: cast.Id);
+    @objc("delegate") fn delegate(app: cast.Id) -> cast.Id;
+    @objc("setActivationPolicy:") fn set_activation_policy(app: cast.Id, policy: i64) -> bool;
+    @objc("setMainMenu:") fn set_main_menu(app: cast.Id, menu: cast.Id);
+    @objc("run") fn run(app: cast.Id);
+    @objc("isActive") fn is_active(app: cast.Id) -> bool;
+    @objc("menuBarOwningApplication") fn menu_bar_owner(workspace: cast.Id) -> Option<cast.Id>;
+    @objc("activateWithOptions:") fn activate(app: cast.Id, options: u64) -> bool;
+    @objc("terminate:") fn terminate(app: cast.Id, sender: Option<cast.Id>);
+    @objc_class("NSBundle") fn ns_bundle() -> cast.Id;
+    @objc("mainBundle") fn main_bundle(cls: cast.Id) -> cast.Id;
+    @objc("resourcePath") fn resource_path(bundle: cast.Id) -> Option<cast.Id>;
+    @objc("objectForInfoDictionaryKey:") fn info(bundle: cast.Id, key: cast.Id) -> Option<cast.Id>;
+    @objc("privateFrameworksPath") fn frameworks_path(bundle: cast.Id) -> Option<cast.Id>;
+    @objc("bundleWithPath:") fn bundle_at(cls: cast.Id, path: cast.Id) -> Option<cast.Id>;
+    @objc("load") fn load(bundle: cast.Id) -> bool;
+    @objc_class("NSMenu") fn ns_menu() -> cast.Id;
+    @objc("addItemWithTitle:action:keyEquivalent:") fn add_menu_item(menu: cast.Id, title: cast.Id, action: u64, key: cast.Id) -> cast.Id;
+    @objc("setSubmenu:") fn set_submenu(item: cast.Id, menu: cast.Id);
+    @objc_class("NSTimer") fn ns_timer() -> cast.Id;
+    @objc("scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:")
+    fn timer(cls: cast.Id, seconds: f64, target: cast.Id, action: u64, info: Option<cast.Id>, repeats: bool) -> cast.Id;
+    @objc("setTolerance:") fn set_tolerance(timer: cast.Id, seconds: f64);
+    @objc("isRunning") fn is_running(task: cast.Id) -> bool;
+    @objc("terminationStatus") fn exit_status(task: cast.Id) -> i32;
+
+    // Windows and views
+    @objc_class("NSPanel") fn ns_panel() -> cast.Id;
+    @objc_class("NSView") fn ns_view() -> cast.Id;
+    @objc_class("NSVisualEffectView") fn ns_effect_view() -> cast.Id;
+    @objc_class("NSTextField") fn ns_text_field() -> cast.Id;
+    @objc("initWithContentRect:styleMask:backing:defer:") fn init_panel(panel: cast.Id, move rect: Rect, style: u64, backing: u64, lazy: bool) -> cast.Id;
+    @objc("setLevel:") fn set_level(panel: cast.Id, level: i64);
+    @objc("setCollectionBehavior:") fn set_collection_behavior(panel: cast.Id, behavior: u64);
+    @objc("setOpaque:") fn set_opaque(panel: cast.Id, on: bool);
+    @objc("setBackgroundColor:") fn set_background(panel: cast.Id, color: cast.Id);
+    @objc("setHasShadow:") fn set_shadow(panel: cast.Id, on: bool);
+    @objc("setIgnoresMouseEvents:") fn set_ignores_mouse(panel: cast.Id, on: bool);
+    @objc("setHidesOnDeactivate:") fn set_hides_on_deactivate(panel: cast.Id, on: bool);
+    @objc("contentView") fn content(panel: cast.Id) -> cast.Id;
+    @objc("setContentView:") fn set_content(panel: cast.Id, view: cast.Id);
+    @objc("setFrame:display:") fn set_window_frame(panel: cast.Id, move frame: Rect, display: bool);
+    @objc("makeKeyAndOrderFront:") fn show(panel: cast.Id, sender: Option<cast.Id>);
+    @objc("orderFrontRegardless") fn order_front(panel: cast.Id);
+    @objc("orderOut:") fn order_out(panel: cast.Id, sender: Option<cast.Id>);
+    @objc("makeFirstResponder:") fn focus(panel: cast.Id, view: cast.Id) -> bool;
+    @objc("isVisible") fn is_visible(panel: cast.Id) -> bool;
+    @objc("setFrame:") fn set_frame(view: cast.Id, move frame: Rect);
+    @objc("bounds") fn bounds(view: cast.Id) -> Rect;
+    @objc("addSubview:") fn add_subview(view: cast.Id, child: cast.Id);
+    @objc("setAutoresizingMask:") fn set_resizing(view: cast.Id, mask: u64);
+    @objc("setNeedsDisplay:") fn redraw(view: cast.Id, on: bool);
+    @objc("setCornerRadius:") fn set_corner_radius(view: cast.Id, radius: f64);
+    @objc("setTintColor:") fn set_tint(glass: cast.Id, color: cast.Id);
+    @objc_class("NSAppearance") fn ns_appearance() -> cast.Id;
+    @objc("effectiveAppearance") fn appearance(app: cast.Id) -> cast.Id;
+    @objc("bestMatchFromAppearancesWithNames:") fn best_match(appearance: cast.Id, names: cast.Id) -> Option<cast.Id>;
+    @objc("setCurrentAppearance:") fn use_appearance(cls: cast.Id, appearance: cast.Id);
+    @objc("setInsertionPointColor:") fn set_cursor_color(editor: cast.Id, color: cast.Id);
+    @objc("setSelectedTextAttributes:") fn set_selection_look(editor: cast.Id, attributes: cast.Id);
+    @objc("setWantsLayer:") fn set_wants_layer(view: cast.Id, on: bool);
+    @objc("layer") fn layer(view: cast.Id) -> cast.Id;
+    @objc("setMasksToBounds:") fn set_clips(layer: cast.Id, on: bool);
+    @objc("setMaterial:") fn set_material(view: cast.Id, material: i64);
+    @objc("setBlendingMode:") fn set_blending(view: cast.Id, mode: i64);
+    @objc("setState:") fn set_state(view: cast.Id, state: i64);
+    @objc("setStringValue:") fn set_text(field: cast.Id, text: cast.Id);
+    @objc("stringValue") fn text(field: cast.Id) -> cast.Id;
+    @objc("currentEditor") fn editor(field: cast.Id) -> Option<cast.Id>;
+    @objc("moveToEndOfDocument:") fn move_to_end(editor: cast.Id, sender: Option<cast.Id>);
+    @objc("setPlaceholderString:") fn set_placeholder(field: cast.Id, text: cast.Id);
+    @objc("setFont:") fn set_font(field: cast.Id, font: cast.Id);
+    @objc("setBordered:") fn set_bordered(field: cast.Id, on: bool);
+    @objc("setDrawsBackground:") fn set_draws_background(field: cast.Id, on: bool);
+    @objc("setFocusRingType:") fn set_focus_ring(field: cast.Id, kind: u64);
+    @objc("cell") fn cell(field: cast.Id) -> cast.Id;
+    @objc("setScrollable:") fn set_scrollable(cell: cast.Id, on: bool);
+    @objc("setUsesSingleLineMode:") fn set_single_line(cell: cast.Id, on: bool);
+    @objc("setAlignment:") fn set_alignment(target: cast.Id, alignment: i64);
+    @objc("labelWithString:") fn label(cls: cast.Id, text: cast.Id) -> cast.Id;
+    @objc("intrinsicContentSize") fn natural_size(view: cast.Id) -> Size;
+
+    // Events and screens
+    @objc_class("NSEvent") fn ns_event() -> cast.Id;
+    @objc("mouseLocation") fn mouse_location(cls: cast.Id) -> Point;
+    @objc("locationInWindow") fn location(event: cast.Id) -> Point;
+    @objc("convertPoint:fromView:") fn convert(view: cast.Id, move point: Point, from_view: Option<cast.Id>) -> Point;
+    @objc("scrollingDeltaY") fn scroll_delta(event: cast.Id) -> f64;
+    @objc("hasPreciseScrollingDeltas") fn is_precise(event: cast.Id) -> bool;
+    @objc_class("NSScreen") fn ns_screen() -> cast.Id;
+    @objc("screens") fn screens(cls: cast.Id) -> cast.Id;
+    @objc("mainScreen") fn main_screen(cls: cast.Id) -> Option<cast.Id>;
+    @objc("visibleFrame") fn visible_frame(screen: cast.Id) -> Rect;
+    @objc("frame") fn screen_frame(screen: cast.Id) -> Rect;
+    @objc("count") fn count(array: cast.Id) -> u64;
+    @objc("objectAtIndex:") fn at(array: cast.Id, index: u64) -> cast.Id;
+
+    // Drawing
+    @objc_class("NSColor") fn ns_color() -> cast.Id;
+    @objc("windowBackgroundColor") fn window_background(cls: cast.Id) -> cast.Id;
+    @objc("clearColor") fn clear(cls: cast.Id) -> cast.Id;
+    @objc("whiteColor") fn white(cls: cast.Id) -> cast.Id;
+    @objc("blackColor") fn black(cls: cast.Id) -> cast.Id;
+    @objc("blendedColorWithFraction:ofColor:") fn blended(color: cast.Id, fraction: f64, other: cast.Id) -> Option<cast.Id>;
+    @objc("labelColor") fn label_color(cls: cast.Id) -> cast.Id;
+    @objc("secondaryLabelColor") fn secondary(cls: cast.Id) -> cast.Id;
+    @objc("controlAccentColor") fn accent(cls: cast.Id) -> cast.Id;
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn rgb(cls: cast.Id, red: f64, green: f64, blue: f64, alpha: f64) -> cast.Id;
+    @objc("colorWithAlphaComponent:") fn with_alpha(color: cast.Id, alpha: f64) -> cast.Id;
+    @objc("setFill") fn set_fill(color: cast.Id);
+    @objc_class("NSBezierPath") fn ns_path() -> cast.Id;
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded_rect(cls: cast.Id, move rect: Rect, x: f64, y: f64) -> cast.Id;
+    @objc("appendBezierPath:") fn append(path: cast.Id, other: cast.Id);
+    @objc("fill") fn fill(path: cast.Id);
+    @objc("setWindingRule:") fn set_winding(path: cast.Id, rule: u64);
+    @objc_class("NSGradient") fn ns_gradient() -> cast.Id;
+    @objc("initWithStartingColor:endingColor:") fn init_gradient(gradient: cast.Id, from_color: cast.Id, to_color: cast.Id) -> cast.Id;
+    @objc("drawInBezierPath:angle:") fn fill_gradient(gradient: cast.Id, path: cast.Id, angle: f64);
+    @objc_class("NSFont") fn ns_font() -> cast.Id;
+    @objc("systemFontOfSize:weight:") fn system_font(cls: cast.Id, size: f64, weight: f64) -> cast.Id;
+    @objc_class("NSMutableParagraphStyle") fn ns_paragraph() -> cast.Id;
+    @objc("setLineBreakMode:") fn set_line_break(paragraph: cast.Id, mode: u64);
+    @objc("sizeWithAttributes:") fn text_size(text: cast.Id, attributes: cast.Id) -> Size;
+    @objc("drawWithRect:options:attributes:context:")
+    fn draw_long_text(text: cast.Id, move rect: Rect, options: u64, attributes: cast.Id, context: Option<cast.Id>);
+    @objc("drawInRect:withAttributes:") fn draw_text(text: cast.Id, move rect: Rect, attributes: cast.Id);
+    @objc_class("NSImage") fn ns_image() -> cast.Id;
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(cls: cast.Id, name: cast.Id, description: Option<cast.Id>) -> Option<cast.Id>;
+    @objc("imageWithSymbolConfiguration:") fn configured(image: cast.Id, configuration: cast.Id) -> Option<cast.Id>;
+    @objc_class("NSImageSymbolConfiguration") fn ns_symbol_configuration() -> cast.Id;
+    @objc("configurationWithPointSize:weight:") fn symbol_size(cls: cast.Id, size: f64, weight: f64) -> cast.Id;
+    @objc("configurationWithHierarchicalColor:") fn symbol_color(cls: cast.Id, color: cast.Id) -> cast.Id;
+    @objc("configurationByApplyingConfiguration:") fn combined(configuration: cast.Id, other: cast.Id) -> cast.Id;
+    @objc("initWithCGImage:size:") fn init_image(image: cast.Id, bitmap: cast.Id, move size: Size) -> cast.Id;
+    fn image_source(url: cast.Id, options: u64) -> Option<cast.Id> = "CGImageSourceCreateWithURL";
+    fn thumbnail(source: cast.Id, index: u64, options: cast.Id) -> Option<cast.Id> = "CGImageSourceCreateThumbnailAtIndex";
+    @objc_class("NSNumber") fn ns_number() -> cast.Id;
+    @objc("numberWithBool:") fn bool_number(cls: cast.Id, value: bool) -> cast.Id;
+    @objc("numberWithInt:") fn int_number(cls: cast.Id, value: i32) -> cast.Id;
+    @objc_class("NSGraphicsContext") fn ns_context() -> cast.Id;
+    @objc("saveGraphicsState") fn save_graphics(cls: cast.Id);
+    @objc("restoreGraphicsState") fn restore_graphics(cls: cast.Id);
+    @objc("addClip") fn clip(path: cast.Id);
+    @objc("iconForFile:") fn file_icon(workspace: cast.Id, path: cast.Id) -> cast.Id;
+    @objc("size") fn image_size(image: cast.Id) -> Size;
+    @objc("drawInRect:fromRect:operation:fraction:respectFlipped:hints:")
+    fn draw_image(image: cast.Id, move rect: Rect, move source: Rect, operation: u64, fraction: f64, flipped: bool, hints: Option<cast.Id>);
+
+    @objc("setHidden:") fn set_hidden(view: cast.Id, on: bool);
+    @objc("valueForProperty:") fn bitmap_value(bitmap: cast.Id, name: cast.Id) -> Option<cast.Id>;
+    @objc("setProperty:withValue:") fn set_bitmap_value(bitmap: cast.Id, name: cast.Id, value: cast.Id);
+    @objc("doubleValue") fn real_number(value: cast.Id) -> f64;
+
+    // The web
+    @objc_class("NSURLSessionConfiguration") fn ns_session_configuration() -> cast.Id;
+    @objc("ephemeralSessionConfiguration") fn private_session(cls: cast.Id) -> cast.Id;
+    @objc("setTimeoutIntervalForRequest:") fn set_request_timeout(configuration: cast.Id, seconds: f64);
+    @objc("setTimeoutIntervalForResource:") fn set_whole_timeout(configuration: cast.Id, seconds: f64);
+    @objc_class("NSOperationQueue") fn ns_queue() -> cast.Id;
+    @objc("mainQueue") fn main_queue(cls: cast.Id) -> cast.Id;
+    @objc_class("NSURLSession") fn ns_session() -> cast.Id;
+    @objc("sessionWithConfiguration:delegate:delegateQueue:") fn session(cls: cast.Id, configuration: cast.Id, delegate: cast.Id, queue: cast.Id) -> cast.Id;
+    @objc("downloadTaskWithURL:") fn download(session: cast.Id, url: cast.Id) -> cast.Id;
+    @objc("resume") fn resume(task: cast.Id);
+    @objc("cancel") fn cancel(task: cast.Id);
+    @objc("taskIdentifier") fn task_number(task: cast.Id) -> u64;
+    @objc("response") fn response(task: cast.Id) -> Option<cast.Id>;
+    @objc("statusCode") fn status_code(response: cast.Id) -> i64;
+    @objc("path") fn url_path(url: cast.Id) -> Option<cast.Id>;
+
+    // Keys
+    /// `parent` says which class to look for the method in.
+    fn super_event(mut parent: Parent, sel: u64, event: cast.Id) = "objc_msgSendSuper";
+    @objc("type") fn kind(event: cast.Id) -> u64;
+    @objc("keyCode") fn key_code(event: cast.Id) -> u16;
+    @objc("modifierFlags") fn modifier_flags(event: cast.Id) -> u64;
+    @objc("charactersIgnoringModifiers") fn characters(event: cast.Id) -> Option<cast.Id>;
+    @objc("eventWithCGEvent:") fn event_from(cls: cast.Id, event: cast.Id) -> Option<cast.Id>;
+    fn key_event(source: u64, key: u16, down: bool) -> Option<cast.Id> = "CGEventCreateKeyboardEvent";
+    fn set_event_flags(event: cast.Id, flags: u64) = "CGEventSetFlags";
+    fn set_event_text(event: cast.Id, count: u64, @ptr text: [u16]) = "CGEventKeyboardSetUnicodeString";
+    fn post_event(place: u32, event: cast.Id) = "CGEventPost";
+    fn is_trusted(options: cast.Id) -> bool = "AXIsProcessTrustedWithOptions";
+    fn system_hotkeys(mut out: u64) -> i32 = "CopySymbolicHotKeys";
+    @objc("objectForKey:") fn value(dictionary: cast.Id, key: cast.Id) -> Option<cast.Id>;
+    @objc("intValue") fn number(value: cast.Id) -> i32;
+
+    // Global hotkeys
+    fn event_target() -> u64 = "GetEventDispatcherTarget";
+    fn on_carbon_event(target: u64, handler: u64, count: u64, @ptr types: [EventType], context: cast.Id, installed: u64) -> i32 = "InstallEventHandler";
+    fn register_hotkey(key: u32, modifiers: u32, move id: HotkeyId, target: u64, options: u32, mut hotkey: u64) -> i32 = "RegisterEventHotKey";
+    fn unregister_hotkey(hotkey: u64) -> i32 = "UnregisterEventHotKey";
+    fn event_parameter(event: u64, name: u32, kind: u32, actual_kind: u64, size: u64, actual_size: u64, mut out: HotkeyId) -> i32 = "GetEventParameter";
+}
+
+pub fn make(cls: cast.Id) -> cast.Id needs { cast.Mac } { cast.Mac.init(cast.Mac.alloc(cls)) }
+
+/// The picture in a file, made small enough to draw quickly. The caller owns it.
+pub fn load_picture(path: str, pixels: i32) -> Option<cast.Id> needs { Cocoa, cast.Mac } {
+    let source = cast.Mac.autorelease(Cocoa.image_source(cast.Mac.file_url(cast.Mac.ns_url(), cast.ns(path)), 0) ?? return .None)
+    let options = Cocoa.dictionary(Cocoa.ns_dictionary())
+    let yes = Cocoa.bool_number(Cocoa.ns_number(), true)
+    Cocoa.put(options, yes, cast.ns("kCGImageSourceCreateThumbnailFromImageAlways"))
+    Cocoa.put(options, yes, cast.ns("kCGImageSourceCreateThumbnailWithTransform"))
+    Cocoa.put(options, Cocoa.int_number(Cocoa.ns_number(), pixels), cast.ns("kCGImageSourceThumbnailMaxPixelSize"))
+    let bitmap = cast.Mac.autorelease(Cocoa.thumbnail(source, 0, options) ?? return .None)
+    .Some(Cocoa.init_image(cast.Mac.alloc(Cocoa.ns_image()), bitmap, move Size { width: 0.0, height: 0.0 }))
+}
+
+/// Whether a file is shown as a small picture instead of as an icon.
+pub fn is_picture(path: str) -> bool {
+    if !path.starts_with("/") { return false }
+    let name = path.lower()
+    for ending in [".png", ".jpg", ".jpeg", ".gif", ".heic", ".webp", ".tiff"] { if name.ends_with(ending) { return true } }
+    false
+}
+
+/// What is printed on a key in the user's keyboard layout, or its name if that is no text.
+pub fn key_cap(key: u32) -> str needs { Cocoa, cast.Mac } {
+    if fixed_cap(key) is .Some(cap) { return cap }
+    let made = Cocoa.key_event(0, key.to_u16(), true) ?? return "?"
+    let raw = cast.Mac.autorelease(made)
+    Cocoa.set_event_flags(raw, 0) // Or it has the modifiers that are held now.
+    let event = Cocoa.event_from(Cocoa.ns_event(), raw) ?? return "?"
+    let text = Cocoa.characters(event) ?? return "?"
+    cast.text_of(text).upper()
+}
+
+pub fn Keys.caps(k: Keys) -> Vec<str> needs { Cocoa, cast.Mac } {
+    let caps = modifier_caps(k.modifiers)
+    caps.push(key_cap(k.key))
+    caps
+}
+
+/// Whether macOS uses these keys itself, for Spotlight or a screenshot. It never passes them on.
+pub fn is_taken_by_system(keys: Keys) -> bool needs { Cocoa, cast.Mac } {
+    let address: u64 = 0
+    if Cocoa.system_hotkeys(mut address) != 0 || address == 0 { return false }
+    let all = cast.Mac.autorelease(cast.Id.from_address(address))
+    for i in 0..Cocoa.count(all) {
+        let one = Cocoa.at(all, i)
+        if number_in(one, "kHISymbolicHotKeyEnabled") == 1 && number_in(one, "kHISymbolicHotKeyCode") == keys.key.to_i64()
+            && number_in(one, "kHISymbolicHotKeyModifiers") == keys.modifiers.to_i64() { return true }
+    }
+    false
+}
+
+priv fn number_in(dictionary: cast.Id, key: str) -> i64 needs { Cocoa, cast.Mac } {
+    let value = Cocoa.value(dictionary, cast.ns(key)) ?? return -1
+    Cocoa.number(value).to_i64()
+}
+
+pub fn Rect.contains(r: Rect, p: Point) -> bool {
+    p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height
+}
+
+/// A borderless panel that floats over everything, on every space, without activating the app.
+pub fn floating_panel(cls: cast.Id) -> cast.Id needs { Cocoa, cast.Mac } {
+    let panel = Cocoa.init_panel(cast.Mac.alloc(cls), move Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 }, 128, 2, false)
+    Cocoa.set_level(panel, 101) // Above menus.
+    Cocoa.set_collection_behavior(panel, 1 | 64 | 256) // All spaces, not in the window cycle, over full-screen apps.
+    Cocoa.set_opaque(panel, false)
+    Cocoa.set_background(panel, Cocoa.clear(Cocoa.ns_color()))
+    Cocoa.set_shadow(panel, false)
+    Cocoa.set_hides_on_deactivate(panel, false)
+    panel
+}
+
+/// Space around the glass for its shadow, which would be cut off at the edge of the window.
+pub const MARGIN: f64 = 40.0
+
+/// Puts `content` on Liquid Glass, or on a blur before macOS 26, `MARGIN` inside `panel`.
+/// Returns the glass, for `tint_glass`.
+pub fn set_glass(panel: cast.Id, content: cast.Id, radius: f64) -> Option<cast.Id> needs { Cocoa, cast.Mac } {
+    let glass_class = Cocoa.find_class(c"NSGlassEffectView")
+    let .Some(cls) = glass_class else {
+        set_blur(panel, content, radius, 6) // Popover.
+        return .None
+    }
+    let glass = make(cls)
+    Cocoa.set_corner_radius(glass, radius)
+    Cocoa.set_content(glass, content)
+    set_backdrop(panel, glass)
+    .Some(glass)
+}
+
+/// Gives the glass enough of the window color to read text over any wallpaper. A color with alpha
+/// stays as light or dark as it was made, so this has to run again after the system changes mode.
+pub fn tint_glass(glass: cast.Id) needs { Cocoa } {
+    Cocoa.use_appearance(Cocoa.ns_appearance(), app_appearance())
+    Cocoa.set_tint(glass, Cocoa.with_alpha(Cocoa.window_background(Cocoa.ns_color()), 0.55))
+}
+
+/// Asks the app, because a window that was hidden during a change can still say the old mode.
+priv fn app_appearance() -> cast.Id needs { Cocoa } { Cocoa.appearance(Cocoa.shared_application(Cocoa.ns_application())) }
+
+pub fn is_dark() -> bool needs { Cocoa, cast.Mac } {
+    let names = cast.Mac.array(cast.Mac.ns_array())
+    cast.Mac.add_object(names, cast.ns("NSAppearanceNameAqua"))
+    cast.Mac.add_object(names, cast.ns("NSAppearanceNameDarkAqua"))
+    let name = Cocoa.best_match(app_appearance(), names) ?? return false
+    cast.text_of(name) == "NSAppearanceNameDarkAqua"
+}
+
+pub fn set_blur(panel: cast.Id, content: cast.Id, radius: f64, material: i64) needs { Cocoa, cast.Mac } {
+    let blur = make(Cocoa.ns_effect_view())
+    Cocoa.set_material(blur, material)
+    Cocoa.set_blending(blur, 0) // Behind the window.
+    Cocoa.set_state(blur, 1) // Active.
+    Cocoa.set_wants_layer(blur, true)
+    Cocoa.set_corner_radius(Cocoa.layer(blur), radius)
+    Cocoa.set_clips(Cocoa.layer(blur), true)
+    Cocoa.set_frame(content, Cocoa.bounds(blur))
+    Cocoa.set_resizing(content, FILL)
+    Cocoa.add_subview(blur, content)
+    set_backdrop(panel, blur)
+}
+
+pub const FILL: u64 = 18 // Flexible width and height.
+
+priv fn set_backdrop(panel: cast.Id, backdrop: cast.Id) needs { Cocoa, cast.Mac } {
+    let root = make(Cocoa.ns_view())
+    Cocoa.set_content(panel, root)
+    let area = Cocoa.bounds(root)
+    Cocoa.set_frame(backdrop, move Rect { x: MARGIN, y: MARGIN, width: area.width - MARGIN * 2.0, height: area.height - MARGIN * 2.0 })
+    Cocoa.set_resizing(backdrop, FILL)
+    Cocoa.add_subview(root, backdrop)
+    cast.Mac.release(backdrop)
+    cast.Mac.release(root)
+}
+
+/// Moves `panel` so that what it shows is at `frame`.
+pub fn place(panel: cast.Id, frame: Rect) needs { Cocoa } {
+    Cocoa.set_window_frame(panel, move Rect {
+        x: frame.x - MARGIN, y: frame.y - MARGIN, width: frame.width + MARGIN * 2.0, height: frame.height + MARGIN * 2.0,
+    }, false)
+}
+
+/// The part of the screen with the mouse that the menu bar and the Dock leave free.
+pub fn active_area() -> Rect needs { Cocoa } {
+    let mouse = Cocoa.mouse_location(Cocoa.ns_event())
+    let screens = Cocoa.screens(Cocoa.ns_screen())
+    for i in 0..Cocoa.count(screens) {
+        let screen = Cocoa.at(screens, i)
+        if Cocoa.screen_frame(screen).contains(mouse) { return Cocoa.visible_frame(screen) }
+    }
+    let main = Cocoa.main_screen(Cocoa.ns_screen())
+    if main is .Some(screen) { Cocoa.visible_frame(screen) } else { Rect { x: 0.0, y: 0.0, width: 1280.0, height: 800.0 } }
+}

@@ -1,0 +1,14 @@
+namespace cast
+
+/// The time in seconds since 1970.
+pub fn seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// How long ago something was: `2 min ago`.
+pub fn ago(seconds: i64) -> str {
+    if seconds < 60 { "Just now" } else if seconds < 3600 { "${seconds / 60} min ago" } else if seconds < 86_400 { "${seconds / 3600} h ago" } else { "${seconds / 86_400} days ago" }
+}
+
+/// `12 KB` or `2.3 MB`.
+pub fn file_size(bytes: u64) -> str {
+    if bytes < 1_000_000 { "${(bytes + 999) / 1000} KB" } else { "${bytes / 1_000_000}.${bytes % 1_000_000 / 100_000} MB" }
+}

@@ -1,0 +1,85 @@
+namespace todo
+
+@derive(std.Json)
+pub struct Task { text: str, done: bool }
+
+/// "todo buy milk" adds a task, Enter on one ticks it off. Shows how to keep data in a file.
+layer Todo: cast.Plugin needs { std.sys.Fs, std.sys.Env } {
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "Todo",
+            commands: [cast.Item { id: "open", title: "Todo", subtitle: "todo", icon: "checklist" }],
+            keyword: "todo",
+        }
+    }
+
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        if !query.starts_with("todo ") { return }
+        let text = query[5..].trim()
+        if !text.is_empty() {
+            out.items.push(cast.Item { id: "add $text", title: "Add “$text”", icon: "plus", score: 2000 })
+        }
+        for task in load() ?? [] {
+            let icon = if task.done { "checkmark.circle.fill" } else { "circle" }
+            let score: i64 = if task.done { 0 } else { 1000 }
+            out.offer(text, cast.Item { id: "flip ${task.text}", title: task.text.clone(), icon, score })
+        }
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        out.query = .Some("todo ") // Stay in the list, with an empty field.
+        if id == "open" { return }
+        // Without this a broken file would look empty, and the next save would wipe it.
+        let .Some(tasks) = load() else {
+            out.toast = "Could not read ${file()}"
+            return
+        }
+        if id.starts_with("add ") {
+            tasks.push(Task { text: id[4..].clone(), done: false })
+        } else {
+            for task in mut tasks { if task.text == id[5..] { task.done = !task.done } }
+        }
+        save(tasks) catch { std.sys.IoError { .. } => out.toast = "Could not save the task" }
+    }
+
+    fn actions(mut me: cast.Memory, id: str, mut out: Vec<cast.Action>) {
+        if id.starts_with("flip ") { out.push(cast.Action { id: "delete", title: "Delete Task", icon: "trash" }) }
+    }
+
+    fn act(mut me: cast.Memory, id: str, action: str, mut out: cast.Reply) {
+        out.then = .Search
+        let .Some(tasks) = load() else {
+            out.toast = "Could not read ${file()}"
+            return
+        }
+        tasks.retain { task => task.text != id[5..] }
+        save(tasks) catch { std.sys.IoError { .. } => out.toast = "Could not delete the task" }
+    }
+}
+
+priv fn folder() -> str needs { std.sys.Env } { cast.data_folder("todo") }
+
+priv fn file() -> str needs { std.sys.Env } { "${folder()}/tasks.json" }
+
+/// No file is no tasks. `.None` if there is one that cannot be read.
+pub fn load() -> Option<Vec<Task>> needs { std.sys.Fs, std.sys.Env } {
+    try {
+        if !std.sys.Fs.exists(file())? { return .Some([]) }
+        .Some(std.json.decode<Vec<Task>>(std.sys.Fs.read_text(file())?)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+        std.json.Bad { .. } => .None
+    }
+}
+
+pub fn save(tasks: Vec<Task>) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder())?
+    let text = std.json.encode(tasks)
+    std.sys.Fs.write_atomic(file(), std.bytes.of_str(text))?
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Host, Todo } { cast.serve(state, op, input, mut out) }
+}

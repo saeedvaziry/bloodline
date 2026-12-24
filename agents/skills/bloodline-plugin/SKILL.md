@@ -1,0 +1,375 @@
+---
+name: bloodline-plugin
+description: Make, change or fix a plugin for Bloodline, the macOS launcher written in Blood. Use when the user wants Bloodline (or "my launcher") to do something new, such as a search, a command, a hotkey, a timer, a lookup or a theme, and when a task touches `~/.config/bloodline`.
+---
+
+# Bloodline plugins
+
+A plugin is a small Blood package in `~/.config/bloodline/plugins/<name>/`. Bloodline compiles it to native code when a file
+is saved and loads it within seconds. It runs inside the app, without a sandbox: it can call any macOS API.
+
+Blood is new and changes often. Do not write it from memory: read the `blood` skill next to this one, and
+`blood guide std`. Copy the patterns in [`examples/`](examples).
+
+## Steps
+
+1. Read the closest example below, and `~/.config/bloodline/kit/plugin.blood`. It is the whole API. The other files in `kit/` are helpers.
+2. Write `<name>.blood`, then its tests, and `package.blood` last. Without `package.blood` the app ignores the folder, so it
+   does not compile half a plugin.
+3. In `~/.config/bloodline`, run these until all are clean:
+   ```sh
+   blood check plugins/<name> && blood test plugins/<name> && blood lint plugins/<name>
+   ```
+4. If Bloodline is running (`pgrep -x Bloodline`), it has compiled the plugin too. `~/Library/Caches/Bloodline/<name>.log`
+   has the compiler's output, and a new `<name>-*.dylib` there means that it worked.
+5. Tell the user what to type or press, and what you could not test.
+
+Never edit `kit/` or the skills: the app overwrites them when it starts.
+
+## The files
+
+The folder, the package and the namespace have the same name: small letters, digits and `_`, starting with a letter. Keep every
+`.blood` file directly in the folder, because changes in subfolders are not noticed.
+
+`package.blood`:
+
+```blood
+Package {
+    name: "dice"
+    deps: [Dep { name: "cast", source: .Path { path: "../../kit" }, allow_ffi: true }]
+    ffi: Ffi { symbols: ["plugin"] }
+}
+```
+
+`dice.blood`:
+
+```blood
+namespace dice
+
+layer Dice: cast.Plugin needs { std.sys.Random } {
+    fn info() -> cast.Info {
+        cast.Info { name: "Dice", commands: [cast.Item { id: "roll", title: "Roll a Die", icon: "🎲" }] }
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        let random = std.sys.Random.bytes(1) ?? [0]
+        out.toast = "You rolled ${random[0] % 6 + 1}"
+    }
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Host, cast.Mac, Dice } { cast.serve(state, op, input, mut out) }
+}
+```
+
+The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `std.sys` (`Fs`, `Env`, `Process`, `Clock`,
+`Random`), and `cast.Mac` what `kit/mac.blood` needs.
+
+## How the app calls a plugin
+
+| Function | When | Good to know |
+|---|---|---|
+| `info` | Once, at load | The commands, keyword, dropdown, settings, hotkeys, theme and `every` cannot change later |
+| `start` | Once, at load | Load data here |
+| `search` | Every keystroke, and when the panel opens | Holds up the panel: stay under a few milliseconds |
+| `run` | An item is picked, or a hotkey is pressed | Gets only the item's `id`, so put what it needs in the `id` |
+| `preview` | An item with `preview: true` is selected | Once for each selection, so it may take some 20 ms |
+| `actions` | `⌘K` is pressed on an item, and on each key in that menu | Quick, like `search` |
+| `act` | One of those actions is picked | Gets the `id` of the item and of the action |
+| `fetched` | Something from `out.fetch` arrived, or did not | Changes nothing on the screen unless `out` says so, like `tick` |
+| `tick` | Every `Info.every` seconds, also when the panel is closed | At most twice a second, unless `out.again` asks for more. Holds up the panel too |
+
+**Commands**
+- Rows that are always there go in `Info.commands`, not in `search`. The app finds them by title and lists them in its settings, where
+  the user can give each one a shortcut and an alias.
+- To show something new in one, such as a progress bar, `offer` a row with the same `id` in `search`. It replaces the command.
+
+**Rows from `search`**
+- `out.offer(query, item)` adds the item if its title matches, and scores it. `out.items.push(item)` always adds it.
+- `query` is empty when the panel opens, and `offer` then adds everything. Return early unless the row belongs on the
+  opening screen.
+- `offer` scores: 1000 for the exact title, 800 to 900 for its start, 700 to 800 for the start of another word, 600 to 700 for
+  initials, less for the rest. It adds this to the item's own `score`. Items with `learn` gain up to 300.
+- A direct answer to the query, like a sum, uses a `score` of 2000 or more, and a fallback one below 0.
+- For an order of your own, such as biggest first, do not use `offer`, because it adds the points of the match. Filter with
+  `title.lower().contains(…)`, set `score` yourself and `push`.
+- Add at most about 100 rows. Every one is copied on each keystroke.
+- `progress: .Some(0.4)` draws a bar at the right of the row, 40% full. See "Work in steps" below.
+- `icon` is an SF Symbol name, an emoji, the full path of a file or the `https://` address of a picture. A picture file is shown small, of
+  others the icon. A symbol that does not exist shows nothing. The app loads pictures from the web when their row is on the screen, and
+  GIFs move. Use small ones, about 200 pixels wide.
+
+**A grid**
+- `out.columns = 4` in `search` shows the rows as a grid, with only their `icon`: large, and filling the cell if it is a picture. The title of
+  the selected one is at the bottom, so still give each a good one. 8 columns suit emoji and symbols, 4 suit pictures.
+- It works for the plugin's keyword, and for `out.items` after `run`. In the list for every query, rows stay rows.
+- Use it when people choose by looking. Leave `columns` at 0 when they have to read, such as for messages and errors.
+
+**A dropdown**
+- `dropdown` in `info` puts a menu next to the search field while the keyword is typed, for one choice that changes the whole list: a site, a
+  category. The user opens it with `⌘D`, and the app saves the choice.
+- `me.dropdown` has the `id` of the picked one, the first if there was no choice yet. After a change the app calls `search` again.
+
+**Settings**
+- `settings` in `info` is for a choice that people make once: how long to keep something, what Enter does. The app shows it in its settings
+  and in the `⌘K` menu, and saves what is picked. Do not make a settings page or file of your own.
+- `me.setting("keep")` has the `id` of the choice. Read it each time you need it, because it can change at any moment.
+- It is empty if the app cannot read the user's choices. Then delete nothing.
+- Choose a `normal` that suits most people, and add a setting only if people really differ. For what changes from search to search, use a
+  dropdown.
+
+**Previews**
+- `preview: true` on an item adds a pane next to the list. The app calls `preview` with the `id` of the selected one, and shows
+  `out.text` or the picture file `out.image`, with `out.details` under it. See "A preview" below.
+- Any such row makes the list narrow and hides the subtitles. So use it in the list of a keyword, not in rows for every query.
+
+**Actions**
+- `⌘K` on a row opens a menu with Run, shortcut, alias and pin. `actions` adds what else can be done with the item, and `act` does it:
+  Copy, Delete, Show in Finder. Enter stays the one thing that people want most.
+- `out` in `act` works as in `run`. After a change to the list, set `out.then = .Search`.
+
+**Pins**
+- The user can pin any row with `⌘P`. There is nothing to do for it: the app puts pinned rows first, saves them, and shows them even
+  if `search` no longer offers them. For that the `id` has to hold all that `run` and `preview` need.
+- `me.is_pinned(id)` tells whether an item has a pin, a shortcut or an alias. Ask it before you delete what belongs to an item, as `clipboard.blood` does with its
+  files. It is also true when the app cannot tell.
+
+**Keywords**
+- With `keyword: "todo"`, a query that starts with `todo ` goes only to this plugin, with the `todo ` still in it and not
+  trimmed: `"todo "`, `"todo milk"`. Any other
+  query goes to every plugin, so return early from those, and add a command whose `run` sets `out.query = .Some("todo ")`.
+- Use one when the plugin has a list of its own or takes free text.
+
+**After `run` and `act`**
+- The panel hides. Set `out.then` for something else: `.Stay`, `.Search` (stay and refresh the rows), `.Toggle`, `.Reload`, `.Update` (look for a new version of Bloodline), `.Quit`.
+- `out.query` changes the search text, and `out.items` replaces the rows, for a menu or an "are you sure". Either one keeps the
+  panel open, and `out.then` is ignored.
+- `out.insert = "…"` closes the panel and types the text into the app in front, where the cursor is. The clipboard stays as it is. Keep it
+  short, such as an emoji or an address. The user has to allow it once under Accessibility, and until then the app copies the text and says
+  so. Do not type with `cast.shell` and `osascript`.
+- `out.toast` is a short message. It works with all of these.
+
+**After `tick`**
+- Nothing changes unless `out` says so. Set `out.then = .Search` when there is something new to show.
+- `out.again = 0.03` asks for one more `tick` that many seconds later, also from `run`, and also if `every` is 0.
+
+**Hotkeys**
+- The user can give any row a shortcut or an alias (`⌘K` on the row). So add a hotkey only if the user asks for one, and tell them
+  about `⌘K` otherwise. This works because `run` gets only the `id`: keep the `id` of a row the same from day to day.
+- `cast.Hotkey { keys: "alt+shift+v", id: "open" }` calls `run` with that `id`, in any app. Modifiers are `cmd`, `shift`, `alt` and
+  `ctrl`, and at least one is needed. Keys are named as on a US keyboard: `space`, `return`, `tab`, `delete`, letters, digits.
+- Give it the `id` of a command, so that the settings can show it. The user can change the keys there.
+- One that another app has taken does nothing, without an error. `alt+space` opens Bloodline.
+
+**Memory**
+- A plugin remembers only `me.items` (rows) and `me.vars` (text by name). Both are gone after a reload, a crash or a save of the
+  source. Keep what matters in a file.
+
+**Replacing a built-in**
+- A plugin named `apps`, `calc`, `clipboard`, `emoji`, `gif`, `look`, `manage`, `system` or `web` replaces the one that comes with the app. Start from its
+  source in `examples/`, and delete the folder to go back.
+- `look` holds the theme.
+
+## Examples
+
+| Read | For |
+|---|---|
+| [`system.blood`](examples/system.blood) | A list of commands, and a second Enter before something that cannot be undone |
+| [`web.blood`](examples/web.blood) | Opening links, and answers that depend on the query |
+| [`todo.blood`](examples/todo.blood) | Data in a JSON file, and an action |
+| [`define.blood`](examples/define.blood) | A web request, and reading JSON |
+| [`timer.blood`](examples/timer.blood) | `tick`, time, and rows that change while the panel is open |
+| [`clipboard.blood`](examples/clipboard.blood) | A keyword, a hotkey, previews, pins, pictures and watching something in the background |
+| [`history.blood`](examples/history.blood) | The other half of it: a setting, and keeping a list on disk for some days |
+| [`emoji.blood`](examples/emoji.blood) | A long fixed list with a search of its own, in a grid, a dropdown, and typing into the app in front. The list is in `names.blood`: 90 KB, do not read all of it |
+| [`gif.blood`](examples/gif.blood) | A grid of pictures from the web, a dropdown, a key that the user has to get, and problems with a request |
+| [`apps.blood`](examples/apps.blood) | Listing files, with their icons |
+| [`look.blood`](examples/look.blood) | The theme |
+| [`manage.blood`](examples/manage.blood) | Writing files, a progress bar, and controlling the app |
+
+`*_tests.blood` next to them shows how to test each kind.
+
+## Recipes
+
+**Open, run, copy** (`kit/mac.blood`): `cast.open(path_or_url)`, `cast.shell(command)`, `cast.copy(text)`, `cast.clipboard()`,
+`cast.copy_image(png_path)`, `cast.clipboard_image()`, `cast.copy_file(path)` (pastes as a file, and a GIF keeps moving). `cast.write_private(path, bytes)` (`kit/files.blood`) saves a file that only the user can read.
+`shell` does not wait and gives no output. AppleScript works through it: `osascript -e …`.
+
+**The output of a quick command.** This waits, so use it in `run`, or in `search` only if it takes milliseconds:
+
+```blood
+fn output(program: str, arguments: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let command = std.sys.command(program)
+    for argument in arguments { std.sys.arg(mut command, argument) }
+    std.sys.timeout(mut command, 2_000_000_000) // Nanoseconds.
+    let done = std.sys.Process.run_status(command) ?? return .None
+    if done.status == .Code(0) { .Some(done.stdout.trim().clone()) } else { .None }
+}
+```
+
+The app does not have the `PATH` of a terminal. Use full paths, such as `/opt/homebrew/bin/gh`.
+
+**A list that takes 10 to 50 ms to get**, such as the output of `ps`: keep it in `me.items` with the time from
+`std.sys.Clock.now()` (nanoseconds) in `me.vars`, and get it again in `search` only when it is older than a few seconds.
+
+**Something from the web.** Ask for it with `out.fetch`, and `fetched` gets the answer. The panel does not wait, and shows "Loading…":
+
+```blood
+fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+    if !query.starts_with("dice ") { return }
+    let word = query[5..].trim()
+    if (me.vars.lookup("shown") ?? "") == word {
+        out.items = me.items.clone()
+        return
+    }
+    let url = "https://example.com/search?q="
+    std.enc.push_percent(mut url, word, .Component)
+    out.fetch.push(cast.Fetch { id: word.clone(), url })
+}
+
+fn fetched(mut me: cast.Memory, id: str, got: cast.Fetched, mut out: cast.Reply) {
+    me.items = [cast.Item { id: "answer", title: got.text() ?? "No answer (${got.status})" }]
+    me.vars.insert("shown", id.clone()) // Also after a failure, or it asks again and again.
+    out.then = .Search
+}
+```
+
+- Only `https://`, and only GET. For anything else, use `curl` as under "Slow work".
+- A fetch from `search` starts when the user stops typing, and only the last search counts. Ask in `search` every time until you have it: the
+  app does not fetch the same `id` twice at once. From `run`, `act`, `tick` and `fetched` it starts at once.
+- Answers can come late and in any order. Compare `id` with what is wanted now, as `gif.blood` does.
+- `got.status` is 0 if there was no connection. `got.text()` is `.None` unless the status is 200. It reads a file, so add `std.sys.Fs` to the layer's `needs`. The file `got.file` is gone when
+  `fetched` returns, so copy it if you need it.
+- What is typed goes to that site. So fetch only for a keyword, never for every query, and tell the user.
+
+**Other slow work** (big folders, slow commands): never wait for it. `run` starts it with `cast.shell` into a file, and `tick` reads the
+file when it is there.
+
+**Work in steps, with a progress bar.** Anything the user waits for shows one. `run` sets the work up, each `tick` does a
+little, and `search` shows how far it is:
+
+```blood
+fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+    me.vars.insert("done", "0")
+    out.query = .Some("dice ") // Back to the rows, one of which now has a bar.
+    out.again = 0.03
+}
+
+fn tick(mut me: cast.Memory, mut out: cast.Reply) {
+    let done = std.num.parse_u64(me.vars.lookup("done") ?? "") ?? return
+    // Do one small step here, a few milliseconds at most.
+    if done + 1 < 100 {
+        me.vars.insert("done", "${done + 1}")
+        out.again = 0.03
+    } else {
+        me.vars.remove("done")
+        out.toast = "Finished"
+    }
+    out.then = .Search
+}
+```
+
+In `search`, set `progress: .Some(done.to_f64() / 100.0)` on the row, and keep its `id` the same so that it stays selected.
+`manage.blood` installs files this way. For a download, `tick` can compare the size of the file so far with the whole.
+
+**Actions in the `⌘K` menu**, here for the one `id` "roll":
+
+```blood
+fn actions(mut me: cast.Memory, id: str, mut out: Vec<cast.Action>) {
+    out.push(cast.Action { id: "copy", title: "Copy a Roll", icon: "doc.on.doc" })
+}
+
+fn act(mut me: cast.Memory, id: str, action: str, mut out: cast.Reply) {
+    out.toast = "Did $action with $id"
+}
+```
+
+**A setting.** This goes in `Info`, and `me.setting("sides")` is then `"6"` or `"20"`:
+
+```blood
+settings: [
+    cast.Setting {
+        id: "sides",
+        title: "Sides",
+        choices: [cast.DropdownItem { id: "6", title: "6 Sides" }, cast.DropdownItem { id: "20", title: "20 Sides" }],
+    }
+],
+```
+
+**A search by more than the title.** `cast.score_words(query, title, "other words in small letters")` finds "Party popper" for `tada`. The
+words can be typed in any order. `.None` is no match, and otherwise it is the item's `score`.
+
+**Files, times and sizes.** `cast.data_folder("<name>")` is where a plugin keeps its files. `cast.seconds()` is the time now,
+`cast.ago(seconds)` gives "2 min ago", and `cast.file_size(bytes)` "269 KB".
+
+**A preview.** `search` sets `preview: true` on its items, and this fills the pane:
+
+```blood
+fn preview(mut me: cast.Memory, id: str, mut out: cast.Preview) {
+    out.text = "All about $id"
+    out.details.push(cast.Detail { label: "Length", value: "${id.len()}" })
+}
+```
+
+**A macOS API that the kit does not have.** Declare it, and add each selector, class and C function to `symbols` in `package.blood`:
+
+```blood
+pub extern service Front {
+    @objc("frontmostApplication") fn front_app(workspace: cast.Id) -> Option<cast.Id>;
+    @objc("localizedName") fn name(app: cast.Id) -> Option<cast.Id>;
+}
+```
+
+```blood
+ffi: Ffi { symbols: ["plugin", "frontmostApplication", "localizedName"] }
+```
+
+Then add `Front` to the layer's `needs` and to `provide`. Plugins run on the main thread, so AppKit is safe to use. More in
+`blood guide ffi`.
+
+**Another Blood package**, such as `regex`: run `blood pkg add regex` in the plugin's folder.
+
+## Tests
+
+Call the plugin the way the app does. `std.sys.MemFs` keeps files in memory, so a test never touches the user's:
+
+```blood
+namespace dice
+
+test "rolls" {
+    provide { std.sys.Host, Dice } {
+        let me = cast.Memory {}
+        let rolled = cast.Reply {}
+        cast.Plugin.run(mut me, cast.Plugin.info().commands[0].id, mut rolled)
+        assert rolled.toast.starts_with("You rolled ")
+    }
+}
+```
+
+Put the reading of a command's output in a function of its own that takes text, and test that with a sample, as
+`define_tests.blood` does.
+
+Tests must not change the user's Mac: no `cast.shell`, `cast.open` or `cast.copy` with a real effect.
+
+## Compiler errors you are likely to meet
+
+| Error | Fix |
+|---|---|
+| `convention_mismatch … by move, but this argument is view` | Store a copy: `me.vars.insert(KEY.clone(), text.clone())` |
+| `view_escapes: borrowed view` | `.clone()` the part of a text before you split or return it |
+| `expected braced item body` at `needs` | `needs { … }` comes before `fails { … }` |
+| `unhandled_failure` | `?? fallback`, or `try { … } catch { … }` |
+| `duplicate_definition` in a test | A test cannot have the name of a function |
+
+## Rules
+
+- **Quote.** Anything typed, copied or downloaded goes through `cast.quote(text)` before it is in a `cast.shell` command, and
+  through `std.enc.push_percent(mut url, text, .Component)` before it is in a link.
+- **Confirm.** Deleting, sending, buying and quitting take a second Enter, as in `system.blood`, unless the user
+  asked for one.
+- **Keep secrets out.** No keys or passwords in the source, in an `id` with `learn` (it is saved to disk) or in a toast. Read them
+  from the Keychain: `/usr/bin/security find-generic-password -s <service> -w`. A free key that the user pastes in can also be in a file saved
+  with `cast.write_private`, as in `gif.blood`.
+- **Never lose data.** If a file exists but cannot be read, say so and do not save over it. Save with `std.sys.Fs.write_atomic`.
+- **Say what failed.** A short toast, such as "Could not save the task".

@@ -1,0 +1,14 @@
+namespace bloodline
+
+test "commands are found by title, unless the plugin offers them itself" {
+    let commands: Vec<cast.Item> = [
+        cast.Item { id: "sleep", title: "Sleep" }, cast.Item { id: "agents", title: "Reinstall Agent Kit" }, cast.Item { id: "trash", title: "Empty Trash" },
+    ]
+    let rows: Vec<cast.Item> = [cast.Item { id: "agents", title: "Reinstall Agent Kit", progress: .Some(0.5) }]
+    add_commands(mut rows, commands, "e")
+    assert rows.len() == 3
+    assert rows[0].progress.is_some()
+    let few: Vec<cast.Item> = []
+    add_commands(mut few, commands, "slee")
+    assert few.len() == 1 && few[0].id == "sleep" && few[0].score > 800
+}

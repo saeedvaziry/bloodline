@@ -1,0 +1,68 @@
+namespace apps
+
+/// Finds and opens apps.
+layer Apps: cast.Plugin needs { std.sys.Fs, std.sys.Env, cast.Mac } {
+    fn info() -> cast.Info { cast.Info { name: "Apps", every: 30.0 } }
+
+    fn start(mut me: cast.Memory) { me.items = installed() }
+
+    /// Finds apps that were installed or removed.
+    fn tick(mut me: cast.Memory, mut out: cast.Reply) { me.items = installed() }
+
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        for app in me.items { out.offer(query, app.clone()) }
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        if !cast.open(id) { out.toast = "Could not open the app" }
+    }
+
+    fn actions(mut me: cast.Memory, id: str, mut out: Vec<cast.Action>) {
+        out.push(cast.Action { id: "show", title: "Show in Finder", icon: "folder" })
+        out.push(cast.Action { id: "copy", title: "Copy Path", icon: "doc.on.doc" })
+    }
+
+    fn act(mut me: cast.Memory, id: str, action: str, mut out: cast.Reply) {
+        if action == "copy" {
+            cast.copy(id)
+            out.toast = "Copied"
+        } else if !cast.shell("open -R ${cast.quote(id)}") {
+            out.toast = "Could not show the app"
+        }
+    }
+}
+
+pub fn installed() -> Vec<cast.Item> needs { std.sys.Fs, std.sys.Env } {
+    let found: Vec<cast.Item> = []
+    let home = std.sys.Env.var("HOME") ?? ""
+    for folder in ["/Applications", "/System/Applications", "$home/Applications"] { add(mut found, folder, true) }
+    found.push(app("/System/Library/CoreServices", "Finder"))
+    found
+}
+
+/// Adds the apps in `folder`, and in the folders in it if `deeper`.
+priv fn add(mut found: Vec<cast.Item>, folder: str, deeper: bool) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(folder) ?? return
+    for entry in entries {
+        // Updaters keep copies of apps in hidden folders for a while.
+        if entry.name.starts_with(".") { continue }
+        if entry.name.ends_with(".app") {
+            let item = app(folder, entry.name[..entry.name.len() - 4].clone())
+            // Safari is a link to where it really is, and the icon of a link has an arrow on it.
+            if entry.kind == .Symlink { item.icon = std.sys.Fs.resolve(item.id) ?? item.id.clone() }
+            found.push(move item)
+        } else if deeper && entry.kind == .Dir {
+            add(mut found, "$folder/${entry.name}", false)
+        }
+    }
+}
+
+priv fn app(folder: str, name: str) -> cast.Item {
+    let path = "$folder/$name.app"
+    cast.Item { id: path.clone(), title: name.clone(), subtitle: "App", icon: path, learn: true }
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Host, cast.Mac, Apps } { cast.serve(state, op, input, mut out) }
+}

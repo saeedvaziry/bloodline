@@ -1,0 +1,111 @@
+namespace bloodline
+
+pub extern service Dl {
+    fn dlopen(path: std.ffi.CStr, mode: i32) -> u64 = "dlopen";
+    fn dlsym(library: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+}
+
+/// Calls a plugin's one exported function. See `cast.serve`.
+pub extern service Call {
+    @indirect fn call(plugin: u64, state: u64, op: u32, input: [u8], mut out: [u8]) -> u64;
+}
+
+/// A plugin that is loaded.
+pub struct Plugin {
+    name: str
+    /// Which build of it this is.
+    stamp: str
+    entry: u64
+    state: u64
+    info: cast.Info
+    next_tick: u64 = 0
+    /// When it asked for one more tick. 0 is not.
+    again: u64 = 0
+    /// The `cast.Known` that it was told last, packed.
+    known: Vec<u8>
+}
+
+/// Loads the library at `path`. `.None` if it is not a plugin for this version.
+/// A library is never unloaded, because its code may still be in use somewhere.
+pub fn Plugin.load(name: str, stamp: str, path: str, move known: Vec<u8>) -> Option<Plugin> needs { Dl, Call } {
+    let library: u64 = 0
+    provide { std.mem.Arena } {
+        let text = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return .None }
+        library = Dl.dlopen(text, 2 | 4) // Now and local.
+    }
+    if library == 0 { return .None }
+    let entry = Dl.dlsym(library, c"plugin")
+    if entry == 0 { return .None }
+    let none: Vec<u8> = []
+    if Call.call(entry, 0, cast.VERSION, "", mut none) != cast.ABI.to_u64() { return .None }
+    let state = Call.call(entry, 0, cast.START, known, mut none)
+    if state == 0 { return .None }
+    let size = Call.call(entry, state, cast.INFO, "", mut none)
+    let bytes = read(entry, state, size)
+    let info = cast.unpacked<cast.Info>(bytes) ?? return .None
+    .Some(Plugin { name: name.clone(), stamp: stamp.clone(), entry, state, info, known })
+}
+
+/// The row that the plugin always has with this id.
+pub fn Plugin.command(p: Plugin, id: str) -> Option<Row> {
+    for c in p.info.commands { if c.id == id { return .Some(Row { plugin: p.name.clone(), item: c.clone() }) } }
+    .None
+}
+
+/// The answer to `query`, with the commands that match if `with_commands`.
+pub fn Plugin.found(mut p: Plugin, query: str, with_commands: bool) -> cast.Reply needs { Call } {
+    let reply = p.ask(cast.SEARCH, query) ?? cast.Reply {}
+    if with_commands { add_commands(mut reply.items, p.info.commands, query) }
+    reply
+}
+
+/// Adds the commands whose title matches, but not one that is there already: the plugin may have
+/// something new to say in it.
+pub fn add_commands(mut rows: Vec<cast.Item>, commands: Vec<cast.Item>, query: str) {
+    for command in commands {
+        let points = cast.score(query, command.title) ?? continue
+        if rows.any({ r => r.id == command.id }) { continue }
+        let row = command.clone()
+        row.score += points
+        rows.push(move row)
+    }
+}
+
+/// Asks the plugin something. `.None` if it crashed, and then it starts over.
+pub fn Plugin.ask(mut p: Plugin, op: u32, input: [u8]) -> Option<cast.Reply> needs { Call } {
+    cast.unpacked<cast.Reply>(p.answer(op, input) ?? return .None)
+}
+
+/// What else can be done with the item `id`.
+pub fn Plugin.actions(mut p: Plugin, id: str) -> Vec<cast.Action> needs { Call } {
+    cast.unpacked<Vec<cast.Action>>(p.answer(cast.ACTIONS, id) ?? return []) ?? []
+}
+
+/// What to show next to the list for the item `id`.
+pub fn Plugin.preview(mut p: Plugin, id: str) -> Option<cast.Preview> needs { Call } {
+    cast.unpacked<cast.Preview>(p.answer(cast.PREVIEW, id) ?? return .None)
+}
+
+/// Tells the plugin what the user did with its items and its dropdown, if that is new.
+pub fn Plugin.tell(mut p: Plugin, move known: Vec<u8>) needs { Call } {
+    if p.known == known { return }
+    p.known = known
+    let none: Vec<u8> = []
+    let _ = Call.call(p.entry, p.state, cast.KNOWN, p.known, mut none)
+}
+
+priv fn Plugin.answer(mut p: Plugin, op: u32, input: [u8]) -> Option<Vec<u8>> needs { Call } {
+    let none: Vec<u8> = []
+    let size = Call.call(p.entry, p.state, op, input, mut none)
+    if size == 0 {
+        p.state = Call.call(p.entry, 0, cast.START, p.known, mut none)
+        return .None
+    }
+    .Some(read(p.entry, p.state, size))
+}
+
+priv fn read(entry: u64, state: u64, size: u64) -> Vec<u8> needs { Call } {
+    let bytes: Vec<u8> = Vec.zeroed_u8(size)
+    let _ = Call.call(entry, state, cast.READ, "", mut bytes)
+    bytes
+}

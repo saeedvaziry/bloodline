@@ -1,0 +1,78 @@
+namespace timer
+
+/// "timer 5 tea" shows a message in 5 minutes. Shows how to use `tick`, the clock and a list of rows
+/// that changes while the panel is open.
+layer Timer: cast.Plugin needs { std.sys.Clock, cast.Mac } {
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "Timer",
+            commands: [cast.Item { id: "open", title: "Timer", subtitle: "timer 5 tea", icon: "timer" }],
+            keyword: "timer",
+            every: 1.0,
+        }
+    }
+
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        if !query.starts_with("timer ") { return }
+        if parse(query[6..]) is .Some(wanted) {
+            let title = "Start ${wanted.minutes} min: ${wanted.label}"
+            // What `run` needs to know goes in the id.
+            out.items.push(cast.Item { id: "start ${wanted.minutes} ${wanted.label}", title, icon: "play", score: 1000 })
+        }
+        let now = cast.seconds()
+        for running in me.items {
+            // `score` holds the second at which it ends.
+            let left = std.num.max(running.score - now, 0)
+            out.items.push(cast.Item { id: "stop ${running.id}", title: running.title.clone(), subtitle: "${clock(left)}, Enter stops it", icon: "timer", score: -left })
+        }
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        if id == "open" {
+            out.query = .Some("timer ")
+        } else if id.starts_with("stop ") {
+            me.items.retain { t => t.id != id[5..] }
+            out.then = .Search
+        } else if parse(id[6..]) is .Some(wanted) {
+            let end = cast.seconds() + wanted.minutes * 60
+            me.items.push(cast.Item { id: "${std.sys.Clock.now()}", title: wanted.label.clone(), score: end })
+            out.toast = "${wanted.minutes} min: ${wanted.label}"
+        }
+    }
+
+    fn tick(mut me: cast.Memory, mut out: cast.Reply) {
+        if me.items.is_empty() { return }
+        let now = cast.seconds()
+        for t in me.items {
+            if t.score <= now {
+                out.toast = "Time is up: ${t.title}"
+                let _ = cast.shell("afplay /System/Library/Sounds/Glass.aiff")
+            }
+        }
+        me.items.retain { t => t.score > now }
+        out.then = .Search // The time that is left has changed.
+    }
+}
+
+pub struct Wanted { minutes: i64, label: str }
+
+/// Reads "5 tea". `.None` without a number from 1 to 1440.
+pub fn parse(text: str) -> Option<Wanted> {
+    let words = text.trim()
+    let end = words.find(" ") ?? words.len()
+    let minutes = std.num.parse_i64(words[..end]) ?? return .None
+    if minutes < 1 || minutes > 1440 { return .None }
+    let label = words[end..].trim()
+    .Some(Wanted { minutes, label: if label.is_empty() { "Timer" } else { label.clone() } })
+}
+
+/// 65 is "1:05".
+pub fn clock(left: i64) -> str {
+    let rest = left % 60
+    if rest < 10 { "${left / 60}:0$rest" } else { "${left / 60}:$rest" }
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Host, cast.Mac, Timer } { cast.serve(state, op, input, mut out) }
+}
