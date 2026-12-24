@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Bloodline, a bloody fast launcher for your Mac</title>
+  <title>Bloodline, a launcher for macOS</title>
   <meta name="description" content="A free, open source macOS launcher where everything is a plugin. Try it on the page.">
-  <meta name="theme-color" content="#f4bfb7">
-  <meta property="og:title" content="Bloodline, a bloody fast launcher for your Mac">
+  <meta name="theme-color" content="#000000">
+  <meta property="og:title" content="Bloodline, a launcher for macOS">
   <meta property="og:description" content="A free, open source macOS launcher where everything is a plugin. Try it on the page.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://saeedvaziry.github.io/bloodline/">
   <meta property="og:image" content="https://saeedvaziry.github.io/bloodline/share.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="logo.png">
-  <link rel="preload" href="fonts/bagel-fat-one.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/bodoni-moda.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -23,18 +23,18 @@
     <canvas id="blood" aria-hidden="true"></canvas>
 
     <nav class="nav">
-      <a class="brand" href="#top"><img src="logo.png" width="40" height="40" alt="">Bloodline</a>
+      <a class="brand" href="#top"><img src="logo.png" width="30" height="30" alt="">Bloodline</a>
       <span class="links">
         <a href="https://github.com/saeedvaziry/bloodline/blob/main/docs/GUIDE.md">Guide</a>
         <a href="https://github.com/saeedvaziry/bloodline">GitHub</a>
       </span>
     </nav>
 
-    <h1>A bloody fast launcher for your Mac</h1>
-    <p class="lead">Press <kbd>⌥</kbd><kbd>Space</kbd>, type a few letters, hit <kbd>Enter</kbd>. Apps, sums, emoji, GIFs and everything you copied, without touching the mouse.</p>
+    <h1>Cut straight to it.</h1>
+    <p class="lead"><b>Bloodline is a launcher for macOS.</b> Press ⌥ Space, type a few letters, press Enter. This one works, so try it.</p>
     <p class="get">
       <a class="button" href="https://github.com/saeedvaziry/bloodline/releases/latest/download/Bloodline.dmg">Download for Mac</a>
-      <span>Free and open source. Needs Apple silicon and macOS 14 or newer.</span>
+      <span>Free and open source. Apple silicon, macOS 14 or newer.</span>
     </p>
 
     <div class="stage">
@@ -53,28 +53,28 @@
 
   <main id="more">
     <section class="wrap">
-      <h2>Things to type</h2>
-      <p class="intro">Pick one and it gets typed in the launcher above. Then press Enter.</p>
+      <h2>What it answers to</h2>
+      <p class="intro">Choose one to type it in the launcher above, then press Enter.</p>
       <ul class="tries">
-        <li><button type="button" data-try="dark">dark</button><span>Runs a command. This one turns the lights off, here too.</span></li>
-        <li><button type="button" data-try="12*(3+4)/5">12*(3+4)/5</button><span>Does the sum while you type. Enter copies the answer.</span></li>
-        <li><button type="button" data-try="em blood">em blood</button><span>Finds an emoji and types it into the app you were in. Here, it goes in the pool.</span></li>
-        <li><button type="button" data-try="cb ">cb</button><span>Shows the texts and images you copied in the last week, with a preview.</span></li>
-        <li><button type="button" data-try="w hemoglobin">w hemoglobin</button><span>Searches Wikipedia. There are more for Google, GitHub, YouTube and Maps.</span></li>
-        <li><button type="button" data-try="make it bleed">make it bleed</button><span>Not in the app, sadly.</span></li>
+        <li><button type="button" data-try="dark">dark</button><span>Runs a command. Here, it switches the launcher between dark and light.</span></li>
+        <li><button type="button" data-try="12*(3+4)/5">12*(3+4)/5</button><span>Calculates while you type. Enter copies the answer.</span></li>
+        <li><button type="button" data-try="cb ">cb</button><span>Everything you copied in the last seven days, texts and images, with a preview.</span></li>
+        <li><button type="button" data-try="em blood">em blood</button><span>Finds an emoji and types it into the app you were in.</span></li>
+        <li><button type="button" data-try="w hemoglobin">w hemoglobin</button><span>Searches Wikipedia. Google, GitHub, YouTube and Maps have a letter too.</span></li>
+        <li><button type="button" data-try="bleed">bleed</button><span>Only on this page.</span></li>
       </ul>
     </section>
 
     <section class="wrap plugin">
       <div>
-        <h2>Ask for a plugin, get a plugin</h2>
-        <p>The app itself is only a panel, its shortcuts and a loader. Everything it does is a plugin, and yours can do what ours do.</p>
-        <p>You don't have to write one. Bloodline sets up a folder that teaches AI agents how, so you only say what you want:</p>
+        <h2>Describe a plugin. Have it.</h2>
+        <p>The app is a panel, its shortcuts and a loader. Everything else is a plugin, and yours can do all that ours can.</p>
+        <p>Bloodline sets up a folder that teaches AI agents how to write one. You say what you want:</p>
         <div class="command">
           <code id="command">cd ~/.config/bloodline &amp;&amp; claude "a plugin that rolls a die"</code>
           <button type="button" id="copy">Copy</button>
         </div>
-        <p>Save the file, and a second or two later it is compiled and in the list. <button class="inline" type="button" data-try="roll">Roll the die</button></p>
+        <p>A second or two after the file is saved, it is compiled and in the list. <button class="inline" type="button" data-try="roll">Roll the die</button></p>
       </div>
       <pre tabindex="0" aria-label="The source of the plugin"><code>namespace dice
 
@@ -101,12 +101,12 @@ pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
     </section>
 
     <section class="wrap facts">
-      <h2>No browser in its veins</h2>
+      <h2>Native to the bone</h2>
       <dl>
         <dt>Native code</dt>
         <dd>The app and every plugin are compiled <a href="https://github.com/anomalyco/blood">Blood</a>. The app has no JavaScript and no browser engine.</dd>
         <dt>Your keys</dt>
-        <dd>Give any command, app or copied text a shortcut or a short name. <kbd>⌘</kbd><kbd>K</kbd> on a row has all of it.</dd>
+        <dd>Give any command, app or copied text its own shortcut or a short name. Press <kbd>⌘ K</kbd> on a row to set them.</dd>
         <dt>Your clipboard</dt>
         <dd>The history stays on your Mac, for as long as you choose. What password managers copy is left out.</dd>
       </dl>
@@ -114,9 +114,9 @@ pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
   </main>
 
   <footer class="wrap">
-    <p class="last">Go on, give it a stab.</p>
+    <p class="last">Draw first blood.</p>
     <a class="button" href="https://github.com/saeedvaziry/bloodline/releases/latest/download/Bloodline.dmg">Download for Mac</a>
-    <p class="small"><a href="https://github.com/saeedvaziry/bloodline">Source on GitHub</a>, under the MIT license. No blood was harmed.</p>
+    <p class="small"><a href="https://github.com/saeedvaziry/bloodline">Source on GitHub</a>, under the MIT license.</p>
   </footer>
 
   <script src="blood.js"></script>

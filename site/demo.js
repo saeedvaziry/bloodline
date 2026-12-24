@@ -4,7 +4,6 @@
   const panel = $("panel"), input = $("query"), rows = $("rows"), preview = $("preview"), toast = $("toast"), reopen = $("reopen")
   const isStill = matchMedia("(prefers-reduced-motion: reduce)").matches
   const MOST = 5
-  const root = document.documentElement
 
   const icons = {
     moon: "M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z",
@@ -30,19 +29,19 @@
 
   const say = text => () => show(text)
   const commands = [
-    { title: "Toggle Dark Mode", note: "System", icon: "moon", run: () => { root.dataset.theme = root.dataset.theme == "dark" ? "" : "dark"; Blood.recolor(); show(root.dataset.theme ? "Lights off" : "Lights on") } },
+    { title: "Toggle Dark Mode", note: "System", icon: "moon", run: () => { const isLight = panel.classList.toggle("is-light"); mirror(); show(isLight ? "Light" : "Dark") } },
     { title: "Clipboard History", note: "Clipboard", icon: "clip", run: () => set("cb ") },
     { title: "Search Emoji", note: "Emoji", icon: "face", run: () => set("em ") },
-    { title: "Make It Bleed", note: "Only on this page", icon: "drop", run: () => Blood.flood() },
-    { title: "Roll a Die", note: "Dice", emoji: "🎲", run: () => { show(`You rolled ${1 + Math.floor(Math.random() * 6)}`); Blood.float("🎲") } },
-    { title: "Empty the Trash", note: "System", icon: "trash", run: () => { show("In the app, this empties the Trash"); Blood.float("🗑️") } },
+    { title: "Bleed", note: "Only on this page", icon: "drop", run: () => Blood.flood() },
+    { title: "Roll a Die", note: "Dice", emoji: "🎲", run: () => show(`You rolled ${1 + Math.floor(Math.random() * 6)}`) },
+    { title: "Empty the Trash", note: "System", icon: "trash", run: say("In the app, this empties the Trash") },
     { title: "Lock Screen", note: "System", icon: "lock", run: say("In the app, this locks your Mac") },
     { title: "Quit Bloodline", note: "Bloodline", icon: "out", run: () => toggle(false) },
     ...["Safari", "Calendar", "Music", "Notes", "Terminal", "System Settings"].map(title => ({ title, note: "App", icon: "app", run: say(`In the app, this opens ${title}`) })),
   ]
 
   const sites = { g: ["Google", "https://www.google.com/search?q="], gh: ["GitHub", "https://github.com/search?q="], yt: ["YouTube", "https://www.youtube.com/results?search_query="], w: ["Wikipedia", "https://en.wikipedia.org/w/index.php?search="], m: ["Maps", "https://www.google.com/maps/search/"] }
-  const copied = ["Type O negative, please", "https://github.com/saeedvaziry/bloodline", "The iron in your blood was made in a star.", "#A82C3C"].map(text => ({ text, when: "Copied before you came" }))
+  const copied = ["git log --oneline --since=friday", "https://github.com/saeedvaziry/bloodline", "Moved to Thursday at 10. Same room, and please bring the signed copy.", "#8F0D1C"].map(text => ({ text, when: "Copied earlier" }))
 
   let found = [], chosen = 0
 
@@ -80,7 +79,7 @@
 
   function search(text) {
     const query = text.toLowerCase()
-    if (query.startsWith("em ")) return emoji.filter(([, words]) => matches(words, query.slice(3))).slice(0, 24).map(([face, words]) => ({ title: words, emoji: face, isCell: true, run: () => Blood.float(face) }))
+    if (query.startsWith("em ")) return emoji.filter(([, words]) => matches(words, query.slice(3))).slice(0, 16).map(([face, words]) => ({ title: words, emoji: face, isCell: true, run: say(`In the app, this types ${face} where your cursor is`) }))
     if (query.startsWith("cb ")) return copied.filter(item => item.text.toLowerCase().includes(query.slice(3).trim())).slice(0, MOST).map(item => ({ title: item.text, icon: "clip", preview: item, run: () => copy(item.text) }))
     const list = []
     const answer = sum(text)
@@ -126,14 +125,40 @@
     panel.classList.toggle("is-split", !!item)
     preview.hidden = !item
     if (item) preview.replaceChildren(item.text, Object.assign(document.createElement("small"), { textContent: item.when }))
+    mirror()
+  }
+
+  /// Paints the panel once more for the pool, which reflects it.
+  const picture = document.createElement("canvas"), c = picture.getContext("2d")
+  function mirror() {
+    if (panel.hidden) return Blood.wake()
+    const box = panel.getBoundingClientRect(), style = getComputedStyle(panel), isLight = panel.classList.contains("is-light")
+    const color = name => style.getPropertyValue(name).trim()
+    const text = (words, x, y, font, fill, most) => { c.font = `${font} -apple-system, system-ui, sans-serif`; c.fillStyle = fill; c.fillText(words, x, y, most) }
+    picture.width = box.width * 1.5
+    picture.height = box.height * 1.5
+    c.setTransform(1.5, 0, 0, 1.5, 0, 0)
+    c.fillStyle = isLight ? "#f6f0f0" : "#23161a"
+    c.fillRect(0, 0, box.width, box.height)
+    c.textBaseline = "middle"
+    text(input.value || input.placeholder, 22, 31, "22px", color(input.value ? "--ink" : "--soft"))
+    ;[...rows.children].forEach((row, i) => {
+      const at = row.getBoundingClientRect(), x = at.left - box.left, y = at.top - box.top, item = found[i]
+      if (!item) return
+      if (i == chosen) { c.fillStyle = color("--chosen"); c.beginPath(); c.roundRect(x, y, at.width, at.height, 12); c.fill() }
+      if (item.isCell) { c.textAlign = "center"; text(item.emoji, x + at.width / 2, y + at.height / 2, "30px", "#fff"); c.textAlign = "left"; return }
+      if (item.emoji) text(item.emoji, x + 14, y + 24, "18px", "#fff")
+      else { c.save(); c.translate(x + 14, y + 12); c.scale(22 / 24, 22 / 24); c.strokeStyle = color("--ink"); c.lineWidth = 1.5; c.stroke(new Path2D(icons[item.icon])); c.restore() }
+      text(item.title, x + 50, y + 24, "600 14px", color("--ink"), at.width - 64)
+      if (item.note && box.width > 500) { c.textAlign = "right"; text(item.note, x + at.width - 14, y + 24, "14px", color("--soft")); c.textAlign = "left" }
+    })
+    Blood.reflect(picture, isLight ? [1, 0.93, 0.91] : [0.16, 0.08, 0.09])
   }
 
   function run() {
     const item = found[chosen]
     if (!item) return
-    const row = rows.children[chosen].getBoundingClientRect(), hero = $("blood").getBoundingClientRect()
-    Blood.drip(5)
-    if (!item.isCell) Blood.splat(row.left - hero.left + (Math.random() < 0.5 ? -46 : row.width + 46), row.top - hero.top + 23, 0.8)
+    if (item.title != "Bleed") Blood.spill()
     item.run()
   }
 
@@ -151,7 +176,7 @@
     panel.hidden = !isOpen
     reopen.hidden = isOpen
     if (isOpen) { set(""); input.focus({ preventScroll: true }) } else reopen.focus({ preventScroll: true })
-    Blood.wake()
+    mirror()
   }
 
   // It types by itself until somebody takes over.
@@ -174,16 +199,13 @@
     const mine = ++turn
     await wait(1200)
     if (mine != turn) return
-    for (const text of ["200 * 15%", "em blood"]) {
+    for (const text of ["200 * 15%", "cb "]) {
       if (!await type(text)) return
       const now = turn
       await wait(1700)
       if (now != turn) return
     }
-    run()
-    const now = turn
-    await wait(2200)
-    if (now == turn) set("")
+    set("")
   }
 
   input.addEventListener("input", () => { stop(); render(); Blood.drip() })
@@ -228,5 +250,6 @@
   })
 
   render()
+  new ResizeObserver(mirror).observe(panel)
   if (!isStill) perform()
 })()
