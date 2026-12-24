@@ -1,0 +1,87 @@
+namespace party
+
+/// A game on a canvas: a board with 5 levels, which are three kinds of games. `game.blood` has the board and what the levels
+/// share, `run.blood` the levels to run through, `rain.blood` and `ice.blood` the other two, and `paint.blood` how things look.
+layer Party: cast.Plugin needs { std.sys.Fs, std.sys.Env, std.sys.Random } {
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "Drip Party",
+            commands: [cast.Item { id: "play", title: "Drip Party", subtitle: "A game with 5 levels", icon: "🩸" }],
+        }
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        let game = me.kept<Game>(GAME) ?? new_game()
+        game.pause() // It goes on where it was, but not before the player is ready.
+        me.keep(GAME, game)
+        out.canvas = "game"
+    }
+
+    fn draw(mut me: cast.Memory, id: str, mut out: cast.Canvas) {
+        let game = me.kept<Game>(GAME) ?? new_game()
+        game.step(out.passed, out.width, out.height)
+        if game.is_unsaved {
+            game.is_unsaved = false
+            game.note = if game.can_save && save(game.stars) { "" } else { "Your stars could not be saved" }
+        }
+        game.paint(mut out)
+        out.moves = !game.is_paused
+        me.keep(GAME, game)
+    }
+
+    fn input(mut me: cast.Memory, id: str, event: cast.Input, mut out: cast.Reply) {
+        let game = me.kept<Game>(GAME) ?? new_game()
+        match event {
+            .KeyDown(key) => game.press(key)
+            .KeyUp(key) => game.held.retain { k => k != key }
+            .MouseDown(at) => game.click(at)
+            _ => {}
+        }
+        me.keep(GAME, game)
+    }
+}
+
+priv const GAME: str = "game"
+
+priv fn new_game() -> Game needs { std.sys.Fs, std.sys.Env, std.sys.Random } {
+    let seed: u64 = 1
+    for b in std.sys.Random.bytes(4) ?? [7] { seed = seed * 256 + b.to_u64() }
+    let stars = load()
+    Game { seed, can_save: stars.is_some(), stars: stars ?? no_stars() }
+}
+
+priv fn file() -> str needs { std.sys.Env } { "${cast.data_folder("party")}/stars" }
+
+pub fn no_stars() -> Vec<u64> { [0 for _ in 0..LEVELS] }
+
+/// The most stars that each level gave so far. `.None` if there is a file that cannot be read, which then has to stay as it is.
+pub fn load() -> Option<Vec<u64>> needs { std.sys.Fs, std.sys.Env } {
+    try {
+        if !std.sys.Fs.exists(file())? { return .Some(no_stars()) }
+        parse_stars(std.sys.Fs.read_text(file())?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+}
+
+/// Reads "3 1 0 0 0".
+pub fn parse_stars(text: str) -> Option<Vec<u64>> {
+    let stars: Vec<u64> = []
+    for word in text.trim().split(" ") { stars.push(std.num.min(std.num.parse_u64(word) ?? return .None, 3)) }
+    if stars.len() == LEVELS { .Some(stars) } else { .None }
+}
+
+pub fn save(stars: Vec<u64>) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let words: Vec<str> = ["$s" for s in stars]
+    try {
+        std.sys.Fs.make_dir_all(cast.data_folder("party"))?
+        std.sys.Fs.write_atomic(file(), std.bytes.of_str(std.text.join(words, " ")))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Host, Party } { cast.serve(state, op, input, mut out) }
+}

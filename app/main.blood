@@ -10,6 +10,9 @@ pub extern service Callbacks {
     @c_symbol("bloodline_lost_focus") fn lost_focus() -> std.ffi.CFn<fn(cast.Id, u64, u64) -> ()>;
     @c_symbol("bloodline_hotkey") fn hotkey() -> std.ffi.CFn<fn(u64, u64, cast.Id) -> i32>;
     @c_symbol("bloodline_draw") fn draw() -> std.ffi.CFn<fn(cast.Id, u64, f64, f64, f64, f64) -> ()>;
+    @c_symbol("bloodline_frame") fn frame() -> std.ffi.CFn<fn(cast.Id, u64, u64) -> ()>;
+    @c_symbol("bloodline_dragged") fn dragged() -> std.ffi.CFn<fn(cast.Id, u64, cast.Id) -> ()>;
+    @c_symbol("bloodline_let_go") fn let_go() -> std.ffi.CFn<fn(cast.Id, u64, cast.Id) -> ()>;
     @c_symbol("bloodline_draw_frame") fn draw_frame() -> std.ffi.CFn<fn(cast.Id, u64, f64, f64, f64, f64) -> ()>;
     @c_symbol("bloodline_nothing") fn nothing() -> std.ffi.CFn<fn(cast.Id, u64, f64, f64) -> u64>;
     @c_symbol("bloodline_clicked") fn clicked() -> std.ffi.CFn<fn(cast.Id, u64, cast.Id) -> ()>;
@@ -87,6 +90,7 @@ priv fn register_classes() -> Classes needs { Cocoa, Callbacks } {
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"applicationDidFinishLaunching:"), Callbacks.launched().raw(), c"v@:@")
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"applicationShouldHandleReopen:hasVisibleWindows:"), Callbacks.reopened().raw(), c"B@:@B")
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"tick:"), Callbacks.tick().raw(), c"v@:@")
+    let _ = Cocoa.add_method(delegate, Cocoa.sel(c"frame:"), Callbacks.frame().raw(), c"v@:@")
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"controlTextDidChange:"), Callbacks.typed().raw(), c"v@:@")
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"control:textView:doCommandBySelector:"), Callbacks.command().raw(), c"B@:@@:")
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"windowDidResignKey:"), Callbacks.lost_focus().raw(), c"v@:@")
@@ -112,6 +116,8 @@ priv fn register_classes() -> Classes needs { Cocoa, Callbacks } {
     let list = Cocoa.new_class(box, c"BloodlineList", 0)
     let _ = Cocoa.add_method(list, Cocoa.sel(c"drawRect:"), Callbacks.draw().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
     let _ = Cocoa.add_method(list, Cocoa.sel(c"mouseDown:"), Callbacks.clicked().raw(), c"v@:@")
+    let _ = Cocoa.add_method(list, Cocoa.sel(c"mouseDragged:"), Callbacks.dragged().raw(), c"v@:@")
+    let _ = Cocoa.add_method(list, Cocoa.sel(c"mouseUp:"), Callbacks.let_go().raw(), c"v@:@")
     let _ = Cocoa.add_method(list, Cocoa.sel(c"scrollWheel:"), Callbacks.scrolled().raw(), c"v@:@")
     Cocoa.register_class(list)
 
@@ -156,6 +162,12 @@ pub fn on_tick(this: cast.Id, command: u64, timer: u64) {
     provide { std.Unsafe } { provide { std.sys.Host, Cocoa, cast.Mac, Dl, Call } { let _ = send(.Tick) } }
 }
 
+/// The screen is about to show a new picture.
+@c_fn("bloodline_frame")
+pub fn on_frame(this: cast.Id, command: u64, link: u64) {
+    provide { std.Unsafe } { provide { std.sys.Host, Cocoa, cast.Mac, Dl, Call } { let _ = send(.Frame) } }
+}
+
 @c_fn("bloodline_typed")
 pub fn on_typed(this: cast.Id, command: u64, notification: u64) {
     provide { std.Unsafe } { provide { std.sys.Host, Cocoa, cast.Mac, Dl, Call } { let _ = send(.Typed) } }
@@ -179,6 +191,16 @@ pub fn on_draw_frame(this: cast.Id, command: u64, x: f64, y: f64, width: f64, he
 @c_fn("bloodline_clicked")
 pub fn on_clicked(this: cast.Id, command: u64, event: cast.Id) {
     provide { std.Unsafe } { provide { std.sys.Host, Cocoa, cast.Mac, Dl, Call } { let _ = send(.Clicked(event)) } }
+}
+
+@c_fn("bloodline_dragged")
+pub fn on_dragged(this: cast.Id, command: u64, event: cast.Id) {
+    provide { std.Unsafe } { provide { std.sys.Host, Cocoa, cast.Mac, Dl, Call } { let _ = send(.Dragged(event)) } }
+}
+
+@c_fn("bloodline_let_go")
+pub fn on_let_go(this: cast.Id, command: u64, event: cast.Id) {
+    provide { std.Unsafe } { provide { std.sys.Host, Cocoa, cast.Mac, Dl, Call } { let _ = send(.LetGo(event)) } }
 }
 
 @c_fn("bloodline_scrolled")
@@ -269,6 +291,7 @@ pub fn on_event(this: cast.Id, command: u64, event: cast.Id) {
 priv fn use_event(event: cast.Id) -> bool needs { Everything, std.Unsafe } {
     match Cocoa.kind(event) {
         10 => send(.KeyDown(event))
+        11 => send(.KeyUp(event))
         12 => send(.ModifiersChanged(event))
         _ => false
     }

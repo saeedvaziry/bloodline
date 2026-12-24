@@ -1,0 +1,188 @@
+namespace bloodline
+
+/// The canvas that is open, and the plugin that draws it.
+pub struct Shown { plugin: str, id: str }
+
+/// Screens can show 120 pictures a second, but half of that is smooth, and a little less than that is never too late.
+priv const FRAME: u64 = 14_000_000
+
+/// Opens a canvas over the page that is open now, or in place of another canvas.
+pub fn App.show_canvas(mut a: App, plugin: str, id: str) needs { Everything } {
+    if !a.panel.is_visible() { a.show_search("") }
+    if !(a.page is .Canvas(_)) { a.remember_page() }
+    a.enter(.Canvas(Shown { plugin: plugin.clone(), id: id.clone() }))
+    a.panel.set_query("")
+    a.list = List {}
+    a.layout()
+    a.panel.show()
+}
+
+/// Lets go of what a canvas needs. Fine if there is none.
+pub fn App.stop_canvas(mut a: App) needs { Cocoa } {
+    a.stop_link()
+    a.drawn_at = 0
+    a.is_canvas_broken = false
+}
+
+priv fn App.stop_link(mut a: App) needs { Cocoa } {
+    if a.link is .Some(link) { Cocoa.invalidate(link) }
+    a.link = .None
+}
+
+/// Has the plugin fill the canvas, and shows that.
+pub fn App.draw_canvas(mut a: App, shown: Shown) needs { Everything } {
+    if a.is_canvas_broken { return }
+    let now = std.sys.Clock.now()
+    let passed = if a.drawn_at == 0 { 0.0 } else { (now - a.drawn_at).to_f64() / 1_000_000_000.0 }
+    a.drawn_at = now
+    let all = Cocoa.bounds(a.panel.list)
+    let area = Rect { x: 0.0, y: 0.0, width: all.width, height: all.height - FOOT }
+    let context = Cocoa.ns_context()
+    Cocoa.save_graphics(context)
+    Cocoa.clip(top_rounded(area, a.panel.theme.radius))
+    let frame = cast.Frame { id: shown.id.clone(), on: cast.Canvas { width: area.width, height: area.height, passed } }
+    let answer: Option<cast.Canvas> = .None
+    for p in mut a.plugins { if p.name == shown.plugin { answer = p.draw(frame) } }
+    if answer is .Some(canvas) {
+        a.panel.load_icons(canvas)
+        for shape in canvas.shapes { a.panel.draw_shape(shape) }
+        if !canvas.moves { a.stop_link() } else if a.link.is_none() { a.start_link() }
+    } else {
+        a.is_canvas_broken = true
+        a.wake(0.001)
+    }
+    Cocoa.restore_graphics(context)
+    if a.foot() is .Some(foot) { a.panel.draw_foot(foot) }
+}
+
+priv fn App.start_link(mut a: App) needs { Cocoa, cast.Mac } {
+    let link = Cocoa.display_link(a.panel.list, a.delegate, Cocoa.sel(c"frame:"))
+    Cocoa.add_to_loop(link, Cocoa.main_loop(Cocoa.ns_run_loop()), cast.ns("kCFRunLoopCommonModes")) // Which keeps it.
+    a.link = .Some(link)
+}
+
+pub fn App.next_frame(a: App) needs { Cocoa, std.sys.Clock } {
+    if a.link.is_some() && std.sys.Clock.now() - a.drawn_at >= FRAME { Cocoa.redraw(a.panel.list, true) }
+}
+
+/// The plugin crashed and was restarted, or is gone.
+pub fn App.drop_canvas(mut a: App) needs { Everything } {
+    let .Canvas(shown) = a.page.clone() else { return }
+    a.go_back()
+    a.say("${shown.plugin} could not draw")
+}
+
+pub fn App.name_of(a: App, plugin: str) -> str {
+    for p in a.plugins { if p.name == plugin { return p.info.name.clone() } }
+    plugin.clone()
+}
+
+/// Tells the plugin what happened on its canvas, and draws that. Nothing on other pages.
+pub fn App.happen(mut a: App, event: cast.Input) needs { Everything } {
+    let .Canvas(shown) = a.page.clone() else { return }
+    a.obey(shown.plugin, a.ask(shown.plugin, cast.INPUT, cast.packed(cast.Happening { id: shown.id.clone(), event: event.clone() })))
+    if a.page is .Canvas(_) { Cocoa.redraw(a.panel.list, true) }
+}
+
+/// A canvas gets all keys, because nothing else on the page could use them. Only Esc has a meaning of its own.
+pub fn App.key_on_canvas(mut a: App, event: cast.Id, key: u32, is_down: bool) -> bool needs { Everything } {
+    if key == ESCAPE {
+        if is_down { a.go_back() }
+        return true
+    }
+    if is_down && Cocoa.is_repeat(event) { return true }
+    if key_name(key) is .Some(name) { a.happen(if is_down { .KeyDown(name) } else { .KeyUp(name) }) }
+    true
+}
+
+pub fn App.key_up(mut a: App, event: cast.Id) -> bool needs { Everything } {
+    if !(a.page is .Canvas(_)) || !a.panel.is_visible() { return false }
+    a.key_on_canvas(event, Cocoa.key_code(event).to_u32(), false)
+}
+
+pub fn Panel.spot_of(p: Panel, event: cast.Id) -> cast.Spot needs { Cocoa } {
+    let point = Cocoa.convert(p.list, move Cocoa.location(event), .None)
+    cast.Spot { x: point.x, y: point.y }
+}
+
+// Shapes
+
+/// Loads the pictures that the shapes need and that are not there yet.
+priv fn Panel.load_icons(mut p: Panel, canvas: cast.Canvas) needs { Cocoa, cast.Mac } {
+    if p.pictures.len() > 60 { p.forget_pictures() }
+    for shape in canvas.shapes {
+        if shape is .Icon { icon, .. } && is_picture(icon) { p.load_large(icon) }
+    }
+}
+
+priv fn rect_of(area: cast.Area) -> Rect { Rect { x: area.x, y: area.y, width: area.width, height: area.height } }
+
+/// A mistake in a color looks like no color, which is the one of text.
+priv fn color_of(text: str) -> cast.Id needs { Cocoa } {
+    let colors = Cocoa.ns_color()
+    let wanted = try parse_color(text)
+    if wanted is .Ok(c) { Cocoa.rgb(colors, c.red, c.green, c.blue, c.alpha) } else { Cocoa.label_color(colors) }
+}
+
+pub fn Panel.draw_shape(p: Panel, shape: cast.Shape) needs { Cocoa, cast.Mac } {
+    match shape {
+        .Box { area, radius, color } => {
+            Cocoa.set_fill(color_of(color))
+            Cocoa.fill(rounded(rect_of(area), 0.0, std.num.clamp(radius, 0.0, std.num.max(std.num.min(area.width, area.height) / 2.0, 0.0))))
+        }
+        .Oval { area, color } => {
+            Cocoa.set_fill(color_of(color))
+            Cocoa.fill(Cocoa.oval(Cocoa.ns_path(), move rect_of(area)))
+        }
+        .Polygon { spots, color } => {
+            let path = path_of(spots)
+            Cocoa.close(path)
+            Cocoa.set_fill(color_of(color))
+            Cocoa.fill(path)
+        }
+        .Line { spots, thickness, color } => {
+            let path = path_of(spots)
+            Cocoa.set_thickness(path, thickness)
+            Cocoa.set_cap(path, 1) // Round, and the corners too.
+            Cocoa.set_join(path, 1)
+            Cocoa.set_stroke(color_of(color))
+            Cocoa.stroke(path)
+        }
+        .Text { text, at, size, align, color } => {
+            let look = attributes(size, 0.3, color_of(color))
+            let words = cast.ns(text)
+            let room = Cocoa.text_size(words, look)
+            let width = room.width.ceil()
+            let left = match align {
+                .Left => at.x
+                .Center => at.x - width / 2.0
+                .Right => at.x - width
+            }
+            Cocoa.draw_text(words, move Rect { x: left, y: at.y, width, height: room.height }, look)
+        }
+        .Icon { icon, area, color } => {
+            let room = rect_of(area)
+            if is_picture(icon) {
+                if p.large_picture(icon) is .Some(picture) { draw_picture(picture, room, 0.0) }
+            } else {
+                draw_icon(icon, room, color_of(color), std.num.min(area.width, area.height) / 26.0) // As large as a row's in 26 points.
+            }
+        }
+    }
+}
+
+priv fn path_of(spots: Vec<cast.Spot>) -> cast.Id needs { Cocoa } {
+    let path = Cocoa.path(Cocoa.ns_path())
+    for i in 0..spots.len() {
+        let point = Point { x: spots[i].x, y: spots[i].y }
+        if i == 0 { Cocoa.start_at(path, move point) } else { Cocoa.line_to(path, move point) }
+    }
+    path
+}
+
+/// `area` with the round corners of the panel at its top, and none where the foot starts.
+priv fn top_rounded(area: Rect, radius: f64) -> cast.Id needs { Cocoa } {
+    let path = rounded(area, 0.0, radius)
+    Cocoa.append(path, rounded(Rect { y: area.y + radius, height: area.height - radius, ..area }, 0.0, 0.0))
+    path
+}

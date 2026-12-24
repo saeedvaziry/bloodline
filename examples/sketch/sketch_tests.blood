@@ -1,0 +1,32 @@
+namespace sketch
+
+priv fn drawn(mut me: cast.Memory) -> cast.Canvas needs { cast.Plugin } {
+    let shown = cast.Canvas { width: 680.0, height: 436.0 }
+    cast.Plugin.draw(mut me, "page", mut shown)
+    shown
+}
+
+priv fn happen(mut me: cast.Memory, event: cast.Input) needs { cast.Plugin } {
+    let out = cast.Reply {}
+    cast.Plugin.input(mut me, "page", event, mut out)
+}
+
+test "a line follows the mouse in the color that was clicked" {
+    provide { Sketch } {
+        let me = cast.Memory {}
+        let blue = swatch(3)
+        happen(mut me, .MouseDown(cast.Spot { x: blue.x + 5.0, y: blue.y + 5.0 }))
+        happen(mut me, .MouseUp(cast.Spot { x: blue.x + 5.0, y: blue.y + 5.0 }))
+        happen(mut me, .MouseDown(cast.Spot { x: 100.0, y: 100.0 }))
+        happen(mut me, .MouseDrag(cast.Spot { x: 120.0, y: 130.0 }))
+        happen(mut me, .MouseUp(cast.Spot { x: 120.0, y: 130.0 }))
+        happen(mut me, .MouseDrag(cast.Spot { x: 300.0, y: 300.0 })) // After the button went up.
+        let page = drawn(mut me)
+        let .Line { spots, color, .. } = page.shapes[0] else { assert false; return }
+        assert spots.len() == 3 && spots[2].y == 130.0 && color == "#3E8EED"
+        assert !page.moves
+        happen(mut me, .KeyDown("delete"))
+        happen(mut me, .KeyDown("delete")) // Nothing left.
+        assert (me.kept<Page>("page") ?? Page {}).strokes.is_empty()
+    }
+}

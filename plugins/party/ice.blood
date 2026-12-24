@@ -1,0 +1,119 @@
+namespace party
+
+/// Somebody on the ice. The middle of it is at 0.0, and the first skater is the hero.
+@derive(Copy, bind.Pack)
+pub struct Skater {
+    x: f64
+    y: f64
+    vx: f64 = 0.0
+    vy: f64 = 0.0
+    side: f64 = 1.0
+    /// Seconds since the fall. 0.0 is still on the ice.
+    out: f64 = 0.0
+}
+
+/// The last one on the ice wins, and it melts.
+@derive(bind.Pack)
+pub struct Ice {
+    skaters: Vec<Skater> = []
+    time: f64 = 0.0
+    /// Seconds since it was decided.
+    over: f64 = 0.0
+}
+
+pub fn new_ice() -> Ice {
+    Ice { skaters: [Skater { x: 0.0, y: 3.0 }, Skater { x: -3.0, y: -0.5 }, Skater { x: 0.0, y: -3.0, side: -1.0 }, Skater { x: 3.0, y: -0.5, side: -1.0 }] }
+}
+
+pub fn Ice.radius(i: Ice) -> f64 { std.num.max(5.4 - i.time * 0.1, 0.4) }
+
+pub fn Ice.has_won(i: Ice) -> bool { i.skaters[0].out == 0.0 }
+
+/// More for being quick.
+pub fn Ice.stars(i: Ice) -> u64 {
+    if !i.has_won() { return 0 }
+    let time = i.time - i.over
+    if time < 18.0 { 3 } else if time < 30.0 { 2 } else { 1 }
+}
+
+priv const WIDTH: f64 = 0.95
+/// The others start a little later, so that the player can look around first.
+priv const READY: f64 = 1.0
+
+pub fn Ice.step(mut i: Ice, pad: Pad, dt: f64, mut puffs: Vec<Puff>) {
+    i.time += dt
+    let radius = i.radius()
+    for n in 0..i.skaters.len() {
+        let s = i.skaters[n]
+        if s.out > 0.0 {
+            s.out += dt
+            i.skaters[n] = s
+            continue
+        }
+        let wish = if n == 0 { unit(pad.x, pad.y) } else if i.time < READY { cast.Spot { x: 0.0, y: 0.0 } } else { i.plan(n, radius) }
+        let push = if n == 0 { 15.0 } else { 4.0 + n.to_f64() * 0.8 }
+        s.vx += (wish.x * push - s.vx * 1.5) * dt
+        s.vy += (wish.y * push - s.vy * 1.5) * dt
+        s.x += s.vx * dt
+        s.y += s.vy * dt
+        if wish.x.abs() > 0.2 { s.side = if wish.x > 0.0 { 1.0 } else { -1.0 } }
+        if std.f64.hypot(s.x, s.y) > radius { s.out = dt }
+        i.skaters[n] = s
+    }
+    for a in 0..i.skaters.len() { for b in a + 1..i.skaters.len() { i.bump(a, b, mut puffs) } }
+    let others = i.skaters.filter({ s => s.out == 0.0 }).len() - if i.has_won() { 1 } else { 0 }
+    if i.over > 0.0 || others == 0 || !i.has_won() { i.over += dt }
+}
+
+/// Which way a skater goes that is not the player: at the closest one, but not over the edge.
+pub fn Ice.plan(i: Ice, n: u64, radius: f64) -> cast.Spot {
+    let me = i.skaters[n]
+    // Where it will be if it does nothing.
+    let x = me.x + me.vx * 0.45
+    let y = me.y + me.vy * 0.45
+    if std.f64.hypot(x, y) > radius * 0.78 { return unit(-x, -y) }
+    let target = cast.Spot { x: 0.0, y: 0.0 }
+    let closest: f64 = 99.0
+    for k in 0..i.skaters.len() {
+        let s = i.skaters[k]
+        if k == n || s.out > 0.0 { continue }
+        // They like the hero a little more.
+        let far = std.f64.hypot(s.x - me.x, s.y - me.y) - if k == 0 { 1.0 } else { 0.0 }
+        if far < closest {
+            closest = far
+            target = cast.Spot { x: s.x - me.x, y: s.y - me.y }
+        }
+    }
+    unit(target.x, target.y)
+}
+
+priv fn unit(x: f64, y: f64) -> cast.Spot {
+    let length = std.f64.hypot(x, y)
+    if length == 0.0 { cast.Spot { x: 0.0, y: 0.0 } } else { cast.Spot { x: x / length, y: y / length } }
+}
+
+/// Two that touch fly apart, faster than they came.
+priv fn Ice.bump(mut i: Ice, a: u64, b: u64, mut puffs: Vec<Puff>) {
+    let one = i.skaters[a]
+    let two = i.skaters[b]
+    if one.out > 0.0 || two.out > 0.0 { return }
+    let far = std.f64.hypot(two.x - one.x, two.y - one.y)
+    if far >= WIDTH || far == 0.0 { return }
+    let way = unit(two.x - one.x, two.y - one.y)
+    let speed = (one.vx - two.vx) * way.x + (one.vy - two.vy) * way.y
+    let apart = (WIDTH - far) / 2.0
+    one.x -= way.x * apart
+    one.y -= way.y * apart
+    two.x += way.x * apart
+    two.y += way.y * apart
+    if speed > 0.0 {
+        let kick = speed * 0.95 + 1.2
+        one.vx -= way.x * kick
+        one.vy -= way.y * kick
+        two.vx += way.x * kick
+        two.vy += way.y * kick
+        if speed > 1.5 { burst(mut puffs, (one.x + two.x) / 2.0, (one.y + two.y) / 2.0, WHITE) }
+    }
+    i.skaters[a] = one
+    i.skaters[b] = two
+}

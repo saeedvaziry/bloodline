@@ -86,6 +86,11 @@ pub fn Plugin.preview(mut p: Plugin, id: str) -> Option<cast.Preview> needs { Ca
     cast.unpacked<cast.Preview>(p.answer(cast.PREVIEW, id) ?? return .None)
 }
 
+/// Has the plugin fill a canvas. `.None` if it crashed.
+pub fn Plugin.draw(mut p: Plugin, frame: cast.Frame) -> Option<cast.Canvas> needs { Call } {
+    cast.unpacked<cast.Canvas>(p.answer(cast.DRAW, cast.packed(frame)) ?? return .None)
+}
+
 /// Tells the plugin what the user did with its items and its dropdown, if that is new.
 pub fn Plugin.tell(mut p: Plugin, move known: Vec<u8>) needs { Call } {
     if p.known == known { return }

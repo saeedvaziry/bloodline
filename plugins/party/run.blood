@@ -1,0 +1,230 @@
+namespace party
+
+/// Someone who runs and jumps. `x` is the middle and `y` where the feet are.
+@derive(Copy, bind.Pack)
+pub struct Body {
+    x: f64 = 2.5
+    y: f64 = 10.0
+    vx: f64 = 0.0
+    vy: f64 = 0.0
+    /// -1.0 looks to the left.
+    side: f64 = 1.0
+    is_grounded: bool = false
+    /// Seconds in which a jump still counts, after the feet left the ground and after the key was pressed.
+    grace: f64 = 0.0
+    wish: f64 = 0.0
+}
+
+pub const WISH: f64 = 0.12
+priv const GRACE: f64 = 0.09
+priv const SPEED: f64 = 7.0
+priv const GRAVITY: f64 = 46.0
+/// Up to 3.6 tiles high.
+priv const JUMP: f64 = 18.3
+priv const HALF: f64 = 0.33
+priv const TALL: f64 = 0.9
+
+/// What is in a tile: `#` ground, `=` bricks, `?` a box with a coin, `o` a coin, `^` spikes, `w` lava, `b` a ball of fire
+/// that jumps from there, `e` a clot, `f` the flag.
+pub fn tile(map: Vec<str>, column: i64, row: i64) -> u8 {
+    if row < 0 || row >= map.len().to_i64() { return ' ' }
+    if column < 0 || column >= map[0].len().to_i64() { return '#' }
+    map[row.to_u64()].byte(column.to_u64())
+}
+
+/// The tile at a place, which can be left of or above all of them.
+priv fn at(map: Vec<str>, x: f64, y: f64) -> u8 { tile(map, std.f64.floor(x).to_i64(), std.f64.floor(y).to_i64()) }
+
+pub fn is_solid(t: u8) -> bool { t == '#' || t == '=' || t == '?' }
+
+/// Runs, jumps and falls. Returns the column of the tile that the head hit, or -1.
+pub fn Body.step(mut b: Body, map: Vec<str>, pad: Pad, dt: f64) -> i64 {
+    let push = if b.is_grounded { 60.0 } else { 40.0 }
+    b.vx += std.num.clamp(pad.x * SPEED - b.vx, -push * dt, push * dt)
+    if pad.x != 0.0 { b.side = pad.x }
+    b.grace = if b.is_grounded { GRACE } else { b.grace - dt }
+    b.wish -= dt
+    if b.wish > 0.0 && b.grace > 0.0 {
+        b.vy = -JUMP
+        b.wish = 0.0
+        b.grace = 0.0
+    }
+    // A short press is a small jump.
+    if !pad.is_jumping && b.vy < -8.0 { b.vy += 120.0 * dt }
+    b.vy = std.num.min(b.vy + GRAVITY * dt, 22.0)
+
+    b.x += b.vx * dt
+    let front = if b.vx > 0.0 { b.x + HALF } else { b.x - HALF }
+    if is_solid(at(map, front, b.y - 0.05)) || is_solid(at(map, front, b.y - TALL)) || is_solid(at(map, front, b.y - TALL / 2.0)) {
+        b.x = if b.vx > 0.0 { std.f64.floor(front) - HALF - 0.001 } else { std.f64.floor(front) + 1.0 + HALF + 0.001 }
+        b.vx = 0.0
+    }
+
+    b.y += b.vy * dt
+    b.is_grounded = false
+    let left = b.x - HALF + 0.04
+    let right = b.x + HALF - 0.04
+    if b.vy >= 0.0 {
+        if is_solid(at(map, left, b.y)) || is_solid(at(map, right, b.y)) {
+            b.y = std.f64.floor(b.y)
+            b.vy = 0.0
+            b.is_grounded = true
+        }
+        return -1
+    }
+    let head = b.y - TALL
+    for x in [b.x, left, right] {
+        if !is_solid(at(map, x, head)) { continue }
+        b.y = std.f64.floor(head) + 1.0 + TALL + 0.001
+        b.vy = 0.0
+        return std.f64.floor(x).to_i64()
+    }
+    -1
+}
+
+@derive(Copy, bind.Pack)
+pub struct Clot {
+    x: f64
+    y: f64
+    vx: f64 = -1.8
+    /// Seconds since somebody jumped on it. 0.0 is never.
+    flat: f64 = 0.0
+}
+
+/// A level to run through.
+@derive(bind.Pack)
+pub struct Run {
+    level: u64 = 0
+    hero: Body = Body {}
+    hearts: u64 = 3
+    /// Seconds in which nothing can hurt.
+    safe: f64 = 0.0
+    coins: u64 = 0
+    /// The tiles with coins and boxes that are empty now.
+    taken: Vec<i64> = []
+    clots: Vec<Clot> = []
+    /// Where to go on after a fall.
+    back: cast.Spot = cast.Spot { x: 2.5, y: 10.0 }
+    camera: f64 = 0.0
+    time: f64 = 0.0
+    /// Seconds since the flag.
+    done: f64 = 0.0
+}
+
+pub fn new_run(level: u64) -> Run {
+    let r = Run { level }
+    let map = map_of(level)
+    for row in 0..map.len() {
+        for column in 0..map[row].len() {
+            if map[row].byte(column) == 'e' { r.clots.push(Clot { x: column.to_f64() + 0.5, y: row.to_f64() + 1.0 }) }
+        }
+    }
+    r
+}
+
+/// How many coins there are, with those in the boxes.
+pub fn coins_in(map: Vec<str>) -> u64 {
+    let count: u64 = 0
+    for row in map { for b in std.bytes.of_str(row) { if b == 'o' || b == '?' { count += 1 } } }
+    count
+}
+
+/// One for the flag, one for never being hurt and one for most of the coins.
+pub fn Run.stars(r: Run) -> u64 {
+    let stars: u64 = 1
+    if r.hearts == 3 { stars += 1 }
+    if r.coins * 4 >= coins_in(map_of(r.level)) * 3 { stars += 1 }
+    stars
+}
+
+pub fn Run.is_taken(r: Run, column: i64, row: i64) -> bool { r.taken.contains(row * 1000 + column) }
+
+/// Takes the coin in a tile, if there is one.
+priv fn Run.take(mut r: Run, map: Vec<str>, column: i64, row: i64, kind: u8, mut puffs: Vec<Puff>) {
+    if tile(map, column, row) != kind || r.is_taken(column, row) { return }
+    r.taken.push(row * 1000 + column)
+    r.coins += 1
+    burst(mut puffs, column.to_f64() + 0.5, row.to_f64() + if kind == '?' { -0.4 } else { 0.5 }, GOLD)
+}
+
+/// How high the ball of fire from this column is now.
+pub fn fire(column: i64, time: f64) -> f64 { 12.5 - 7.0 * std.num.max(std.f64.sin(time * 1.9 + column.to_f64()), 0.0) }
+
+pub fn Run.step(mut r: Run, pad: Pad, dt: f64, wide: f64, mut puffs: Vec<Puff>) {
+    let map = map_of(r.level)
+    r.time += dt
+    r.safe = std.num.max(r.safe - dt, 0.0)
+    if r.done > 0.0 {
+        r.done += dt
+        let _ = r.hero.step(map, Pad { x: 0.0 }, dt)
+        return
+    }
+    let bumped = r.hero.step(map, pad, dt)
+    let hero = r.hero
+    let column = std.f64.floor(hero.x).to_i64()
+    if bumped >= 0 { r.take(map, bumped, std.f64.floor(hero.y - TALL - 0.1).to_i64(), '?', mut puffs) }
+    for y in [hero.y - 0.1, hero.y - 0.7] { r.take(map, column, std.f64.floor(y).to_i64(), 'o', mut puffs) }
+
+    // A place with ground on both sides is a good one to come back to.
+    let below = std.f64.floor(hero.y).to_i64()
+    if hero.is_grounded && [column - 1, column, column + 1].all({ c => is_solid(tile(map, c, below)) && tile(map, c, below - 1) != '^' }) {
+        r.back = cast.Spot { x: column.to_f64() + 0.5, y: hero.y }
+    }
+
+    r.step_clots(map, dt, mut puffs)
+    let feet = at(map, hero.x, hero.y - 0.2)
+    if feet == '^' { r.hurt(mut puffs) }
+    for c in column - 1..column + 2 {
+        if tile(map, c, 11) != 'b' { continue }
+        if std.f64.hypot(c.to_f64() + 0.5 - hero.x, fire(c, r.time) - hero.y + 0.45) < 0.7 { r.hurt(mut puffs) }
+    }
+    if hero.y > 13.0 || at(map, hero.x, hero.y - 0.4) == 'w' || at(map, hero.x, hero.y - 0.4) == 'b' {
+        r.safe = 0.0
+        r.hurt(mut puffs)
+        r.hero = Body { x: r.back.x, y: r.back.y }
+    }
+    if tile(map, column, 9) == 'f' {
+        r.done = dt
+        burst(mut puffs, hero.x, hero.y - 1.0, GOLD)
+        burst(mut puffs, hero.x, hero.y - 2.0, WHITE)
+    }
+    let most = std.num.max(map[0].len().to_f64() - wide, 0.0)
+    let wanted = std.num.clamp(r.hero.x - wide * 0.42, 0.0, most)
+    r.camera += (wanted - r.camera) * std.num.min(dt * 7.0, 1.0)
+}
+
+priv fn Run.hurt(mut r: Run, mut puffs: Vec<Puff>) {
+    if r.safe > 0.0 || r.hearts == 0 { return }
+    r.hearts -= 1
+    r.safe = 1.6
+    r.hero.vy = -11.0
+    burst(mut puffs, r.hero.x, r.hero.y - 0.5, RED)
+}
+
+priv fn Run.step_clots(mut r: Run, map: Vec<str>, dt: f64, mut puffs: Vec<Puff>) {
+    let hero = r.hero
+    let is_hit = false
+    let has_bounced = false
+    for c in mut r.clots {
+        if c.flat > 0.0 {
+            c.flat += dt
+            continue
+        }
+        c.x += c.vx * dt
+        let front = if c.vx > 0.0 { c.x + 0.4 } else { c.x - 0.4 }
+        if is_solid(at(map, front, c.y - 0.5)) || !is_solid(at(map, front, c.y + 0.5)) {
+            c.vx = -c.vx
+            c.x += c.vx * dt * 2.0
+        }
+        if (hero.x - c.x).abs() > 0.68 || hero.y < c.y - 0.85 || hero.y - TALL > c.y { continue }
+        if hero.vy > 1.0 && hero.y < c.y - 0.2 {
+            c.flat = dt
+            has_bounced = true
+            burst(mut puffs, c.x, c.y - 0.4, PURPLE)
+        } else {
+            is_hit = true
+        }
+    }
+    r.clots.retain { c => c.flat < 0.4 }
+    if has_bounced { r.hero.vy = -13.0 } else if is_hit { r.hurt(mut puffs) }
+}

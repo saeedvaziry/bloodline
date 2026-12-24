@@ -22,6 +22,12 @@ pub service Plugin {
     /// Runs when the answer to a `Reply.fetch` is here, or when there will be none. The panel stays as it is unless
     /// `out` says otherwise.
     fn fetched(mut me: Memory, id: str, got: Fetched, mut out: Reply) {}
+    /// Fills the canvas `id`, which a `Reply.canvas` opened. Quick, because it may run 60 times a second. For what the
+    /// shapes cannot do, call AppKit here: it draws on the canvas too, from the top left, and under the shapes.
+    fn draw(mut me: Memory, id: str, mut out: Canvas) {}
+    /// Runs when the user presses a key or the mouse on the canvas `id`, which is then drawn again. `out` works as in
+    /// `tick`: the canvas stays unless it says otherwise.
+    fn input(mut me: Memory, id: str, event: Input, mut out: Reply) {}
 }
 
 /// What the plugin remembers between calls. Gone when it is reloaded.
@@ -35,6 +41,17 @@ pub struct Memory {
     dropdown: str = ""
     /// What the user chose in `Info.settings`: use `setting`.
     settings: Map<str, str> = Map.new()
+    /// Values by name: use `keep` and `kept`.
+    values: Map<str, Vec<u8>> = Map.new()
+}
+
+/// Remembers any value that has `@derive(bind.Pack)`, such as a whole game, until the plugin is reloaded.
+pub fn Memory.keep<T: bind.Pack>(mut me: Memory, name: str, value: T) { me.values.insert(name.clone(), packed(value)) }
+
+/// What `keep` was given with this name.
+pub fn Memory.kept<T: bind.Pack>(me: Memory, name: str) -> Option<T> {
+    let bytes = me.values.get_view(name) ?? return .None
+    unpacked<T>(bytes.view_of())
 }
 
 /// The `id` of the choice for the setting `id`: the normal one, until the user picks another. Empty if the app cannot read
@@ -156,7 +173,7 @@ pub struct Action {
     icon: str = "bolt"
 }
 
-/// What `search`, `run`, `act`, `tick` and `fetched` answer.
+/// What `search`, `run`, `act`, `tick`, `fetched` and `input` answer.
 @derive(bind.Pack)
 pub struct Reply {
     /// From `search`, the rows to add. From `run`, `act` and `tick`, rows to show instead of the current ones.
@@ -183,6 +200,9 @@ pub struct Reply {
     /// Gets these from the web without waiting, and calls `fetched` for each. From `search`, once the typing stops, and
     /// only those of the last `search` count. One with an `id` that is already on its way is not asked for again.
     fetch: Vec<Fetch> = []
+    /// From `run`, `act`, `tick`, `fetched` and `input`: shows the canvas with this `id` in place of the rows, and opens the
+    /// panel or keeps it open. `Plugin.draw` fills it. Esc goes back to the rows.
+    canvas: str = ""
 }
 
 /// An `https://` address to get. `id` says what it is for.
@@ -203,8 +223,8 @@ pub fn Fetched.text(f: Fetched) -> Option<str> needs { std.sys.Fs } {
     .Some(std.sys.Fs.read_text(f.file) ?? return .None)
 }
 
-/// `Search` asks for the rows again if the panel is open, and keeps the selected one. Use it when
-/// `tick` finds something new to show. `Update` looks for a new version of Bloodline, and offers to install it.
+/// `Search` asks for the rows again if the panel is open, and keeps the selected one. A canvas is drawn again instead. Use it
+/// when `tick` finds something new to show. `Update` looks for a new version of Bloodline, and offers to install it.
 @derive(Copy, Eq, bind.Pack)
 pub enum Then { Hide, Stay, Search, Toggle, Reload, Update, Quit }
 
@@ -225,7 +245,7 @@ pub struct Theme {
 }
 
 /// Changes when plugins must be compiled again.
-pub const ABI: u32 = 12
+pub const ABI: u32 = 13
 
 /// The calls that go through `serve`.
 pub const VERSION: u32 = 0
@@ -243,6 +263,10 @@ pub const ACTIONS: u32 = 9
 pub const ACT: u32 = 10
 /// Its input is a packed `Arrival`.
 pub const FETCHED: u32 = 11
+/// Its input is a packed `Frame`.
+pub const DRAW: u32 = 12
+/// Its input is a packed `Happening`.
+pub const INPUT: u32 = 13
 
 priv struct Session { me: Memory = Memory {}, reply: Vec<u8> = [] }
 
@@ -265,6 +289,13 @@ pub struct Act { id: str, action: str }
 
 @derive(bind.Pack)
 pub struct Arrival { id: str, got: Fetched }
+
+/// Which canvas to draw. `on` says how large it is and how much time has passed, and has no shapes yet.
+@derive(bind.Pack)
+pub struct Frame { id: str, on: Canvas }
+
+@derive(bind.Pack)
+pub struct Happening { id: str, event: Input }
 
 pub fn packed<T: bind.Pack>(value: T) -> Vec<u8> {
     let out: Vec<u8> = []
@@ -341,9 +372,21 @@ pub fn serve(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 needs { Plu
             reply.then = .Stay
             if unpacked<Arrival>(input) is .Some(arrival) { Plugin.fetched(mut s.me, arrival.id, arrival.got, mut reply) }
         }
+        DRAW => {
+            let canvas = Canvas {}
+            if unpacked<Frame>(input) is .Some(frame) {
+                canvas = frame.on.clone()
+                Plugin.draw(mut s.me, frame.id, mut canvas)
+            }
+            s.reply = packed(canvas)
+        }
+        INPUT => {
+            reply.then = .Stay
+            if unpacked<Happening>(input) is .Some(h) { Plugin.input(mut s.me, h.id, h.event, mut reply) }
+        }
         _ => {}
     }
-    if op == SEARCH || op == RUN || op == TICK || op == ACT || op == FETCHED {
+    if op == SEARCH || op == RUN || op == TICK || op == ACT || op == FETCHED || op == INPUT {
         s.reply = packed(reply)
     }
     let n = s.reply.len()

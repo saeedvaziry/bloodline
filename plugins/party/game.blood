@@ -1,0 +1,240 @@
+namespace party
+
+pub const LEVELS: u64 = 5
+/// Everything is measured in tiles, and this many are on top of each other on the screen.
+pub const HIGH: f64 = 12.0
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Scene { Board, Run, Rain, Ice, Result }
+
+/// All of it, which `Memory.keep` holds between two pictures.
+@derive(bind.Pack)
+pub struct Game {
+    scene: Scene = .Board
+    /// The most that each level gave so far.
+    stars: Vec<u64>
+    /// Which level the player stands on, and how far the way there is walked.
+    at: u64 = 0
+    walked: f64 = 0.0
+    /// The keys that are down now.
+    held: Vec<str> = []
+    /// Seconds in this scene.
+    time: f64 = 0.0
+    is_paused: bool = false
+    run: Run = Run {}
+    rain: Rain = Rain {}
+    ice: Ice = Ice {}
+    puffs: Vec<Puff> = []
+    /// What the last level gave.
+    won: u64 = 0
+    seed: u64 = 1
+    /// Of the canvas, for clicks.
+    width: f64 = 680.0
+    height: f64 = 436.0
+    is_unsaved: bool = false
+    can_save: bool = true
+    note: str = ""
+}
+
+pub struct Level { name: str, hint: str, scene: Scene, color: str }
+
+pub fn level(at: u64) -> Level {
+    match at {
+        0 => Level { name: "Green Hills", hint: "Run to the flag. Jump on the clots.", scene: .Run, color: "#4CAF50" }
+        1 => Level { name: "Coin Rain", hint: "Catch coins for 30 seconds. Not the bombs.", scene: .Rain, color: "#F5A623" }
+        2 => Level { name: "Crystal Cave", hint: "Watch the spikes, and mind the gaps.", scene: .Run, color: "#8C6FE0" }
+        3 => Level { name: "Thin Ice", hint: "Push the others off before it melts.", scene: .Ice, color: "#4FB3E8" }
+        _ => Level { name: "Lava Castle", hint: "Do not fall. Do not touch the fire either.", scene: .Run, color: "#E2472F" }
+    }
+}
+
+/// What the player wants to do.
+@derive(Copy)
+pub struct Pad { x: f64 = 0.0, y: f64 = 0.0, is_jumping: bool = false }
+
+priv fn Game.holds(g: Game, names: Vec<str>) -> bool { g.held.any { k => names.any({ n => n == k }) } }
+
+priv fn Game.pad(g: Game) -> Pad {
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    if g.holds(["left", "a"]) { x -= 1.0 }
+    if g.holds(["right", "d"]) { x += 1.0 }
+    if g.holds(["up", "w"]) { y -= 1.0 }
+    if g.holds(["down", "s"]) { y += 1.0 }
+    Pad { x, y, is_jumping: g.holds(jump_keys()) }
+}
+
+priv fn jump_keys() -> Vec<str> { ["space", "up", "w"] }
+
+pub fn Game.is_playing(g: Game) -> bool { g.scene is .Run | .Rain | .Ice }
+
+pub fn Game.pause(mut g: Game) {
+    g.held = []
+    g.is_paused = g.is_playing()
+}
+
+pub fn Game.is_open(g: Game, at: u64) -> bool { at < LEVELS && (at == 0 || g.stars[at - 1] > 0) }
+
+priv fn Game.enter(mut g: Game, scene: Scene) {
+    g.scene = scene
+    g.time = 0.0
+    g.held = []
+    g.puffs = []
+}
+
+pub fn Game.start(mut g: Game, at: u64) {
+    if !g.is_open(at) { return }
+    g.at = at
+    g.walked = at.to_f64()
+    g.enter(level(at).scene)
+    match g.scene {
+        .Run => g.run = new_run(at)
+        .Rain => g.rain = Rain {}
+        _ => g.ice = new_ice()
+    }
+}
+
+pub fn Game.press(mut g: Game, key: str) {
+    if g.is_paused {
+        g.is_paused = false
+        if key == "m" { g.enter(.Board) }
+        return
+    }
+    let is_enter = key == "return" || key == "space"
+    match g.scene {
+        .Board => {
+            if is_enter { g.start(g.at) }
+            if (key == "left" || key == "a") && g.at > 0 { g.at -= 1 }
+            if (key == "right" || key == "d") && g.is_open(g.at + 1) { g.at += 1 }
+        }
+        .Result => {
+            if key == "m" { g.enter(.Board) }
+            // Not at once, because the player may still be jumping.
+            if !is_enter || g.time < 0.6 { return }
+            if g.won == 0 {
+                g.start(g.at)
+                return
+            }
+            g.enter(.Board)
+            if g.is_open(g.at + 1) { g.at += 1 }
+        }
+        _ => {
+            match key {
+                "m" => g.enter(.Board)
+                "p" => g.pause()
+                _ => {
+                    if !g.held.contains(key) { g.held.push(key.clone()) }
+                    if jump_keys().contains(key) {
+                        g.run.hero.wish = WISH
+                        g.rain.hero.wish = WISH
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn Game.click(mut g: Game, at: cast.Spot) {
+    if g.scene != .Board || g.is_paused {
+        g.press("return")
+        return
+    }
+    for i in 0..LEVELS {
+        let spot = space(i.to_f64(), g.width, g.height)
+        if std.f64.hypot(spot.x - at.x, spot.y - at.y) < 34.0 { g.start(i) }
+    }
+}
+
+/// Where the board has the space `at`, also between two of them.
+pub fn space(at: f64, width: f64, height: f64) -> cast.Spot {
+    let spots: Vec<cast.Spot> = [
+        cast.Spot { x: 0.11, y: 0.62 }, cast.Spot { x: 0.30, y: 0.40 }, cast.Spot { x: 0.50, y: 0.60 },
+        cast.Spot { x: 0.69, y: 0.36 }, cast.Spot { x: 0.88, y: 0.56 },
+    ]
+    let from = std.num.min(at.to_u64(), LEVELS - 1)
+    let to = std.num.min(from + 1, LEVELS - 1)
+    let part = at - from.to_f64()
+    cast.Spot { x: std.f64.lerp(spots[from].x, spots[to].x, part) * width, y: std.f64.lerp(spots[from].y, spots[to].y, part) * height }
+}
+
+/// The time goes in steps that are so small that nothing can pass through a wall.
+priv const STEP: f64 = 0.008
+
+/// Goes on by `passed` seconds, but never by many, such as after the panel was closed.
+pub fn Game.step(mut g: Game, passed: f64, width: f64, height: f64) {
+    g.width = width
+    g.height = height
+    if g.is_paused { return }
+    let left = std.num.min(passed, 0.05)
+    let wide = width / height * HIGH
+    while left > 0.0 {
+        let dt = std.num.min(left, STEP)
+        left -= dt
+        g.time += dt
+        g.step_once(dt, wide)
+    }
+}
+
+priv fn Game.step_once(mut g: Game, dt: f64, wide: f64) {
+    for p in mut g.puffs {
+        p.age += dt
+        p.x += p.vx * dt
+        p.y += p.vy * dt
+        p.vy += 20.0 * dt
+    }
+    g.puffs.retain { p => p.age < PUFF }
+    let pad = g.pad()
+    match g.scene {
+        .Board => {
+            let way = g.at.to_f64() - g.walked
+            g.walked += std.num.clamp(way, -2.5 * dt, 2.5 * dt)
+        }
+        .Run => {
+            g.run.step(pad, dt, wide, mut g.puffs)
+            if g.run.hearts == 0 { g.finish(0) } else if g.run.done > 1.4 { g.finish(g.run.stars()) }
+        }
+        .Rain => {
+            g.rain.step(pad, dt, wide, mut g.seed, mut g.puffs)
+            if g.rain.time >= RAIN { g.finish(g.rain.stars()) }
+        }
+        .Ice => {
+            g.ice.step(pad, dt, mut g.puffs)
+            if g.ice.over > 1.2 { g.finish(g.ice.stars()) }
+        }
+        .Result => {}
+    }
+}
+
+priv fn Game.finish(mut g: Game, stars: u64) {
+    g.won = stars
+    if stars > g.stars[g.at] {
+        g.stars[g.at] = stars
+        g.is_unsaved = true
+    }
+    g.enter(.Result)
+}
+
+// What flies around when something happens
+
+@derive(Copy, bind.Pack)
+pub struct Puff { x: f64, y: f64, vx: f64, vy: f64, age: f64 = 0.0, kind: u8 }
+
+pub const PUFF: f64 = 0.6
+pub const GOLD: u8 = 0
+pub const PURPLE: u8 = 1
+pub const RED: u8 = 2
+pub const WHITE: u8 = 3
+
+pub fn burst(mut puffs: Vec<Puff>, x: f64, y: f64, kind: u8) {
+    for i in 0..8 {
+        let angle = i.to_f64() * std.f64.TAU / 8.0
+        puffs.push(Puff { x, y, vx: std.f64.cos(angle) * 4.0, vy: std.f64.sin(angle) * 4.0 - 4.0, kind })
+    }
+}
+
+/// A new number from 0.0 up to 1.0.
+@overflow(wrap)
+pub fn random(mut seed: u64) -> f64 {
+    seed = seed * 6364136223846793005 + 1442695040888963407
+    ((seed >> 33) % 100_000).to_f64() / 100_000.0
+}

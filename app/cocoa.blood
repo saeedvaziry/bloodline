@@ -142,6 +142,12 @@ pub extern service Cocoa {
     @objc("count") fn count(array: cast.Id) -> u64;
     @objc("objectAtIndex:") fn at(array: cast.Id, index: u64) -> cast.Id;
 
+    @objc("displayLinkWithTarget:selector:") fn display_link(view: cast.Id, target: cast.Id, action: u64) -> cast.Id;
+    @objc("addToRunLoop:forMode:") fn add_to_loop(link: cast.Id, loop_: cast.Id, mode: cast.Id);
+    @objc("invalidate") fn invalidate(link: cast.Id);
+    @objc_class("NSRunLoop") fn ns_run_loop() -> cast.Id;
+    @objc("mainRunLoop") fn main_loop(cls: cast.Id) -> cast.Id;
+
     // Drawing
     @objc_class("NSColor") fn ns_color() -> cast.Id;
     @objc("windowBackgroundColor") fn window_background(cls: cast.Id) -> cast.Id;
@@ -159,6 +165,16 @@ pub extern service Cocoa {
     @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded_rect(cls: cast.Id, move rect: Rect, x: f64, y: f64) -> cast.Id;
     @objc("appendBezierPath:") fn append(path: cast.Id, other: cast.Id);
     @objc("fill") fn fill(path: cast.Id);
+    @objc("bezierPath") fn path(cls: cast.Id) -> cast.Id;
+    @objc("bezierPathWithOvalInRect:") fn oval(cls: cast.Id, move rect: Rect) -> cast.Id;
+    @objc("moveToPoint:") fn start_at(path: cast.Id, move point: Point);
+    @objc("lineToPoint:") fn line_to(path: cast.Id, move point: Point);
+    @objc("closePath") fn close(path: cast.Id);
+    @objc("setLineWidth:") fn set_thickness(path: cast.Id, thickness: f64);
+    @objc("setLineCapStyle:") fn set_cap(path: cast.Id, style: u64);
+    @objc("setLineJoinStyle:") fn set_join(path: cast.Id, style: u64);
+    @objc("setStroke") fn set_stroke(color: cast.Id);
+    @objc("stroke") fn stroke(path: cast.Id);
     @objc("setWindingRule:") fn set_winding(path: cast.Id, rule: u64);
     @objc_class("NSGradient") fn ns_gradient() -> cast.Id;
     @objc("initWithStartingColor:endingColor:") fn init_gradient(gradient: cast.Id, from_color: cast.Id, to_color: cast.Id) -> cast.Id;
@@ -204,6 +220,7 @@ pub extern service Cocoa {
     fn draw_image(image: cast.Id, move rect: Rect, move source: Rect, operation: u64, fraction: f64, flipped: bool, hints: Option<cast.Id>);
 
     @objc("setHidden:") fn set_hidden(view: cast.Id, on: bool);
+    @objc("isHidden") fn is_hidden(view: cast.Id) -> bool;
     @objc("valueForProperty:") fn bitmap_value(bitmap: cast.Id, name: cast.Id) -> Option<cast.Id>;
     @objc("setProperty:withValue:") fn set_bitmap_value(bitmap: cast.Id, name: cast.Id, value: cast.Id);
     @objc("doubleValue") fn real_number(value: cast.Id) -> f64;
@@ -229,6 +246,7 @@ pub extern service Cocoa {
     /// `parent` says which class to look for the method in.
     fn super_event(mut parent: Parent, sel: u64, event: cast.Id) = "objc_msgSendSuper";
     @objc("type") fn kind(event: cast.Id) -> u64;
+    @objc("isARepeat") fn is_repeat(event: cast.Id) -> bool;
     @objc("keyCode") fn key_code(event: cast.Id) -> u16;
     @objc("modifierFlags") fn modifier_flags(event: cast.Id) -> u64;
     @objc("charactersIgnoringModifiers") fn characters(event: cast.Id) -> Option<cast.Id>;

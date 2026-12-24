@@ -53,6 +53,7 @@ shortcut or alias, so take care when you share it. After changing that by hand, 
 | `gif` | `gif happy cat` searches GIPHY or KLIPY. Enter copies the GIF, ready to paste into a chat. WhatsApp Web makes a still picture of GIF files: for that, use `⌘K` > Copy for WhatsApp Web, or set "Enter Copies" |
 | `system` | Lock, sleep, dark mode, empty the Trash, restart, shut down, log out |
 | `web` | Opens links. Searches with `g`, `gh`, `yt`, `w` and `m`, or Google |
+| `party` | Drip Party, a small game with 5 levels. The arrow keys run, Space jumps |
 | `manage` | New Plugin, Open Plugins Folder, Reload Plugins, Reinstall Agent Kit, Check for Updates, Quit |
 | `look` | The theme |
 
@@ -114,7 +115,7 @@ Save it, and it is compiled and loaded in a second or two. If it does not compil
 that did keeps running, and the panel has a row that shows the error. If it crashes, it is started again.
 
 - **Everything a plugin can do** is in [`kit/plugin.blood`](../kit/plugin.blood): rows for what is typed, actions for `⌘K`, keywords, global hotkeys, a
-  timer, typing into other apps, previews, grids, dropdowns, settings, web requests, progress bars, loaders and moving icons, themes, and lists inside lists. [`kit/mac.blood`](../kit/mac.blood) opens things, runs shell
+  timer, typing into other apps, previews, grids, dropdowns, settings, web requests, progress bars, loaders and moving icons, themes, lists inside lists, and pages that it draws itself, such as a game. [`kit/mac.blood`](../kit/mac.blood) opens things, runs shell
   commands and uses the clipboard. Beyond that, a plugin can call any macOS API.
 - **Change a built-in plugin** by copying its folder from [`plugins/`](../plugins) to
   `~/.config/bloodline/plugins`. Yours replaces it. Start with `look` for another theme.

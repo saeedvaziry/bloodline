@@ -1,12 +1,13 @@
 namespace bloodline
 
 @derive(Copy)
-pub struct Color { red: f64, green: f64, blue: f64 }
+pub struct Color { red: f64, green: f64, blue: f64, alpha: f64 = 1.0 }
 
-/// Reads `"#RRGGBB"`.
+/// Reads `"#RRGGBB"`, or `"#RRGGBBAA"`.
 pub fn parse_color(text: str) -> Color fails { NotFound } {
-    if text.len() != 7 || text.byte(0) != '#' { fail NotFound {} }
-    Color { red: hex(text, 1)?, green: hex(text, 3)?, blue: hex(text, 5)? }
+    if (text.len() != 7 && text.len() != 9) || text.byte(0) != '#' { fail NotFound {} }
+    let alpha = if text.len() == 9 { hex(text, 7)? } else { 1.0 }
+    Color { red: hex(text, 1)?, green: hex(text, 3)?, blue: hex(text, 5)?, alpha }
 }
 
 priv fn hex(text: str, at: u64) -> f64 fails { NotFound } {

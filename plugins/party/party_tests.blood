@@ -1,0 +1,202 @@
+namespace party
+
+/// Runs to the right, and jumps over what is in the way. Good enough to show that a level can be won.
+priv fn plan(r: Run, map: Vec<str>) -> bool {
+    let hero = r.hero
+    let column = std.f64.floor(hero.x).to_i64()
+    let feet = std.f64.floor(hero.y - 0.1).to_i64()
+    for ahead in 1i64..3 {
+        let c = column + ahead
+        let next = tile(map, c, feet)
+        if is_solid(next) || next == '^' { return true }
+        if ahead == 1 && ![feet + 1, 10].any({ row => is_solid(tile(map, c, row)) }) { return true }
+    }
+    r.clots.any { c => c.flat == 0.0 && c.x > hero.x && c.x - hero.x < 2.2 && (c.y - hero.y).abs() < 1.0 }
+}
+
+/// Whether a ball of fire is in the air where the next jump goes.
+priv fn has_to_wait(r: Run, map: Vec<str>) -> bool {
+    let column = std.f64.floor(r.hero.x).to_i64()
+    for c in column + 1..column + 5 {
+        if tile(map, c, 11) == 'b' && [0.1f64, 0.3, 0.5].any({ later => fire(c, r.time + later) < 11.0 }) { return true }
+    }
+    false
+}
+
+priv const WIDE: f64 = 18.7
+priv const TICK: f64 = 0.008
+
+test "a runner can reach every flag" {
+    for n in [0u64, 2, 4] {
+        let map = map_of(n)
+        let r = new_run(n)
+        let puffs: Vec<Puff> = []
+        while r.done == 0.0 && r.time < 60.0 && r.hearts > 0 {
+            let wants = plan(r, map)
+            let waits = wants && r.hero.is_grounded && has_to_wait(r, map)
+            if wants && r.hero.is_grounded && !waits { r.hero.wish = WISH }
+            r.step(Pad { x: if waits { 0.0 } else { 1.0 }, is_jumping: wants || !r.hero.is_grounded }, TICK, WIDE, mut puffs)
+        }
+        assert "$n: ${r.done > 0.0}, column ${r.hero.x.to_u64()}, ${r.hearts} hearts" == "$n: true, column ${r.hero.x.to_u64()}, ${r.hearts} hearts"
+        assert r.stars() >= 1
+    }
+}
+
+test "all rows of a level are as long, and it has a flag" {
+    for n in [0u64, 2, 4] {
+        let map = map_of(n)
+        assert map.len() == 12
+        assert map.all { row => row.len() == map[0].len() }
+        assert map[9].contains("f")
+    }
+}
+
+test "a jump reaches over three tiles, and a short press less" {
+    let map: Vec<str> = ["          " for _ in 0..12]
+    map[10] = "##########"
+    let highest = [height_of_jump(map, true), height_of_jump(map, false)]
+    assert highest[0] > 3.2 && highest[0] < 4.0
+    assert highest[1] < 2.0 && highest[1] > 0.5
+}
+
+priv fn height_of_jump(map: Vec<str>, is_long: bool) -> f64 {
+    let b = Body {}
+    let top = b.y
+    let _ = b.step(map, Pad {}, TICK)
+    b.wish = WISH
+    for _ in 0..150 {
+        let _ = b.step(map, Pad { is_jumping: is_long }, TICK)
+        top = std.num.min(top, b.y)
+    }
+    assert b.is_grounded && b.y == 10.0
+    10.0 - top
+}
+
+test "a fall costs a heart, and goes on from the last good ground" {
+    let r = new_run(0)
+    let puffs: Vec<Puff> = []
+    r.hero = Body { x: 26.0, y: 11.0 }
+    for _ in 0..60 { r.step(Pad {}, TICK, WIDE, mut puffs) }
+    assert r.hearts == 2 && r.hero.x == 2.5 && !puffs.is_empty()
+}
+
+test "a jump on a clot flattens it, and walking into one hurts" {
+    let puffs: Vec<Puff> = []
+    let r = new_run(0)
+    let count = r.clots.len()
+    let c = r.clots[0]
+    r.hero = Body { x: c.x, y: c.y - 2.0 }
+    for _ in 0..120 { r.step(Pad {}, TICK, WIDE, mut puffs) }
+    assert r.clots.len() == count - 1 && r.hearts == 3
+    let other = new_run(0)
+    other.hero = Body { x: other.clots[0].x - 0.5, y: 10.0 }
+    for _ in 0..20 { other.step(Pad {}, TICK, WIDE, mut puffs) }
+    assert other.clots.len() == count && other.hearts == 2
+}
+
+test "coins in the rain count, and bombs take some back" {
+    let r = Rain { points: 5 }
+    let seed: u64 = 3
+    let puffs: Vec<Puff> = []
+    r.next = 99.0
+    r.falling = [Falling { x: 9.0, y: 9.0, vy: 4.0, what: .Gem }]
+    for _ in 0..30 { r.step(Pad {}, TICK, WIDE, mut seed, mut puffs) }
+    assert r.points == 8 && r.falling.is_empty()
+    r.falling = [Falling { x: 9.0, y: 9.0, vy: 4.0, what: .Bomb }]
+    for _ in 0..30 { r.step(Pad {}, TICK, WIDE, mut seed, mut puffs) }
+    assert r.points == 5 && r.dizzy > 0.0
+}
+
+/// Goes for the coins and gems, and out of the way of bombs.
+test "the rain has enough coins for all stars, if one is good" (seed: u64) {
+    let r = Rain {}
+    let luck = seed * 977 + 5
+    let puffs: Vec<Puff> = []
+    while r.time < RAIN {
+        let x: f64 = 0.0
+        let lowest: f64 = -9.0
+        for f in r.falling { if f.what != .Bomb && f.y > lowest && (f.x - r.hero.x).abs() < (10.0 - f.y) / f.vy * 7.0 + 0.7 { lowest = f.y; x = f.x - r.hero.x } }
+        for f in r.falling { if f.what == .Bomb && f.y > 6.5 && (f.x - r.hero.x).abs() < 1.3 { x = r.hero.x - f.x } }
+        r.step(Pad { x: if x.abs() < 0.2 { 0.0 } else { x.signum() } }, TICK, WIDE, mut luck, mut puffs)
+    }
+    assert "${r.stars() == 3} with ${r.points}" == "true with ${r.points}"
+}
+
+test "the ice has a winner before it is gone" {
+    let i = new_ice()
+    let puffs: Vec<Puff> = []
+    while i.over < 1.0 && i.time < 120.0 { i.step(Pad {}, TICK, mut puffs) }
+    assert i.over >= 1.0 && i.time < 60.0
+    assert !i.has_won() && i.stars() == 0 // One who does nothing does not win.
+}
+
+test "one who plays like the others wins, because the hero is stronger" {
+    let i = new_ice()
+    let puffs: Vec<Puff> = []
+    while i.over < 1.0 && i.time < 120.0 {
+        let wish = i.plan(0, i.radius())
+        i.step(Pad { x: wish.x, y: wish.y }, TICK, mut puffs)
+    }
+    assert "${i.has_won()} after ${i.time.to_u64()}" == "true after ${i.time.to_u64()}"
+}
+
+test "a level opens the next one, and keeps the best stars" {
+    let g = Game { stars: no_stars() }
+    assert !g.is_open(1)
+    g.press("right")
+    assert g.at == 0
+    g.press("return")
+    assert g.scene is .Run
+    g.run.done = 1.39
+    g.run.hearts = 2
+    g.step(0.05, 680.0, 436.0)
+    assert g.scene is .Result && g.won == 1 && g.is_unsaved && g.stars[0] == 1
+    g.time = 1.0
+    g.press("return")
+    assert g.scene is .Board && g.at == 1 && g.is_open(1)
+}
+
+test "a level waits after a pause until a key is pressed" {
+    let g = Game { stars: no_stars() }
+    g.press("return")
+    g.press("right")
+    g.pause()
+    g.step(0.05, 680.0, 436.0)
+    assert g.time == 0.0 && g.held.is_empty()
+    g.press("space")
+    g.step(0.05, 680.0, 436.0)
+    assert !g.is_paused && g.time > 0.04
+}
+
+test "a click on an open space starts its level" {
+    let g = Game { stars: [1, 0, 0, 0, 0] }
+    g.click(space(2.0, g.width, g.height))
+    assert g.scene is .Board
+    g.click(space(1.0, g.width, g.height))
+    assert g.scene is .Rain
+}
+
+test "stars are saved, and a broken file is left alone" {
+    assert (parse_stars("3 1 0 0 9\n") ?? []) == [3, 1, 0, 0, 3]
+    assert parse_stars("3 1").is_none() && parse_stars("").is_none()
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        assert (load() ?? []) == no_stars()
+        assert save([2, 1, 0, 0, 0])
+        assert (load() ?? []) == [2, 1, 0, 0, 0]
+    }
+}
+
+test "the plugin opens its canvas and draws every scene" {
+    provide { std.sys.Host, Party } {
+        let me = cast.Memory {}
+        for scene in [Scene.Board, Scene.Run, Scene.Rain, Scene.Ice, Scene.Result] {
+            me.keep("game", Game { scene, stars: no_stars(), run: new_run(4), ice: new_ice(), can_save: false })
+            let shown = cast.Canvas { width: 680.0, height: 436.0, passed: 0.016 }
+            cast.Plugin.draw(mut me, "game", mut shown)
+            assert shown.shapes.len() > 20 && shown.moves
+        }
+        let opened = cast.Reply {}
+        cast.Plugin.run(mut me, "play", mut opened)
+        assert opened.canvas == "game"
+    }
+}

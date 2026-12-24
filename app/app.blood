@@ -42,6 +42,12 @@ pub struct App {
     /// Which item of the open dropdown Enter would pick. `.None` while it is closed.
     marked: Option<u64> = .None
     scrolled: f64 = 0.0
+    /// Runs while the canvas moves.
+    link: Option<cast.Id> = .None
+    /// When the canvas was drawn. 0 is not yet.
+    drawn_at: u64 = 0
+    /// The plugin crashed while it drew. The page cannot change in the middle of that.
+    is_canvas_broken: bool = false
     /// What to type into the app in front, whether to paste there, and when.
     unsent: str = ""
     has_to_paste: bool = false
@@ -62,12 +68,18 @@ pub enum Event {
     Typed
     Pressed(Key)
     KeyDown(cast.Id)
+    KeyUp(cast.Id)
     ModifiersChanged(cast.Id)
     Hotkey(u32)
     Draw
     DrawFrame
     DrawMenu
+    /// The screen is about to show a new picture. Only while a canvas moves.
+    Frame
     Clicked(cast.Id)
+    /// The mouse moved with its button down, and the button went up.
+    Dragged(cast.Id)
+    LetGo(cast.Id)
     ClickedMenu(cast.Id)
     /// A task, and the address of the file with what it got.
     Downloaded(cast.Id, cast.Id)
@@ -95,18 +107,26 @@ pub fn App.handle(mut a: App, event: Event) -> bool needs { Everything } {
         }
         .Pressed(key) => return a.press(key)
         .KeyDown(key) => return a.key_down(key)
+        .KeyUp(key) => return a.key_up(key)
         .ModifiersChanged(key) => {
             a.modifiers_changed(key)
             return false
         }
         .Hotkey(id) => a.press_hotkey(id)
-        .Draw => a.draw()
+        .Draw => { if a.page.clone() is .Canvas(shown) { a.draw_canvas(shown) } else { a.draw() } }
+        .Frame => a.next_frame()
         .DrawFrame => a.panel.draw_frame()
         .DrawMenu => { if a.menu() is .Some(menu) { a.panel.draw_menu(menu) } }
         .ClickedMenu(click) => a.click_menu(click)
         .Downloaded(task, file) => a.downloaded(task, file)
         .DownloadEnded(task) => a.download_ended(task)
+        .Dragged(mouse) => a.happen(.MouseDrag(a.panel.spot_of(mouse)))
+        .LetGo(mouse) => a.happen(.MouseUp(a.panel.spot_of(mouse)))
         .Clicked(click) => {
+            if a.page is .Canvas(_) {
+                a.happen(.MouseDown(a.panel.spot_of(click)))
+                return true
+            }
             a.close_menu()
             if a.panel.row_at(a.list, click) is .Some(row) { a.pick_at(row) }
         }
@@ -278,6 +298,7 @@ priv fn App.tick(mut a: App) needs { Everything } {
         if a.has_to_paste { press_paste() }
         a.has_to_paste = false
     }
+    if a.is_canvas_broken { a.drop_canvas() }
     if a.fetch_at != 0 && now >= a.fetch_at {
         a.fetch_at = 0
         for w in std.mem.take(mut a.wanted) { a.fetch(w.plugin, w.fetch) }
@@ -544,7 +565,9 @@ priv fn broken(name: str) -> Row {
     }
 }
 
-pub fn App.layout(a: App) needs { Cocoa, cast.Mac } { a.panel.layout(a.list, a.foot().is_some(), a.menu()) }
+pub fn App.layout(a: App) needs { Cocoa, cast.Mac } {
+    a.panel.layout(a.list, if a.page is .Canvas(_) { .Canvas } else if a.foot().is_some() { .Foot } else { .Nothing }, a.menu())
+}
 
 /// How many lines a full panel shows.
 priv fn App.visible(a: App) -> u64 { a.panel.visible(a.list) }
@@ -624,7 +647,7 @@ priv fn App.pick(mut a: App) needs { Everything } {
         .Actions(target) => a.act(target, row.item.id)
         .Setting(target) => a.pick_setting(target, row.item.id)
         .Record(_) => a.pick_while_recording(row)
-        .Alias(_) => {}
+        .Alias(_) | .Canvas(_) => {}
     }
 }
 
@@ -668,7 +691,7 @@ pub fn App.obey(mut a: App, plugin: str, move answer: Option<cast.Reply>) needs 
 
 priv fn App.toggle(mut a: App) needs { Everything } { if a.panel.is_visible() { a.hide() } else { a.open() } }
 
-/// Does what a plugin answered to `run`, `act`, `tick` or `fetched`.
+/// Does what a plugin answered to `run`, `act`, `tick`, `fetched` or `input`.
 priv fn App.follow(mut a: App, plugin: str, reply: cast.Reply) needs { Everything } {
     if !reply.toast.is_empty() { a.say(reply.toast) }
     if reply.again > 0.0 { a.tick_again(plugin, std.num.clamp(reply.again, 0.01, 86_400.0)) }
@@ -680,6 +703,8 @@ priv fn App.follow(mut a: App, plugin: str, reply: cast.Reply) needs { Everythin
     } else if reply.query is .Some(query) {
         a.show_search(query)
         a.panel.show()
+    } else if !reply.canvas.is_empty() {
+        a.show_canvas(plugin, reply.canvas)
     } else if !reply.items.is_empty() {
         let rows: Vec<Row> = [Row { plugin: plugin.clone(), item: i.clone() } for i in reply.items]
         a.leave_pages()
@@ -694,7 +719,7 @@ priv fn App.follow(mut a: App, plugin: str, reply: cast.Reply) needs { Everythin
         match reply.then {
             .Hide => a.hide()
             .Stay => {}
-            .Search => a.search_again()
+            .Search => { if a.page is .Canvas(_) { Cocoa.redraw(a.panel.list, true) } else { a.search_again() } }
             .Toggle => a.toggle()
             .Reload => a.reload()
             .Update => a.update()

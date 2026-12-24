@@ -1,0 +1,70 @@
+namespace party
+
+/// Seconds until it stops.
+pub const RAIN: f64 = 30.0
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Drop { Coin, Gem, Bomb }
+
+@derive(Copy, bind.Pack)
+pub struct Falling { x: f64, y: f64 = -0.6, vy: f64, what: Drop }
+
+/// Coins fall from the sky, and so do bombs.
+@derive(bind.Pack)
+pub struct Rain {
+    hero: Body = Body { x: 9.0 }
+    time: f64 = 0.0
+    points: u64 = 0
+    /// Seconds in which the hero cannot catch anything.
+    dizzy: f64 = 0.0
+    next: f64 = 0.5
+    falling: Vec<Falling> = []
+}
+
+pub fn Rain.stars(r: Rain) -> u64 { if r.points >= 26 { 3 } else if r.points >= 16 { 2 } else if r.points >= 8 { 1 } else { 0 } }
+
+/// Flat ground, wider than any screen.
+priv fn field() -> Vec<str> {
+    let air = ""
+    let ground = ""
+    for _ in 0..60 {
+        air.push(" ")
+        ground.push("#")
+    }
+    [if row < 10 { air.clone() } else { ground.clone() } for row in 0..12]
+}
+
+pub fn Rain.step(mut r: Rain, pad: Pad, dt: f64, wide: f64, mut seed: u64, mut puffs: Vec<Puff>) {
+    r.time += dt
+    r.dizzy = std.num.max(r.dizzy - dt, 0.0)
+    let _ = r.hero.step(field(), if r.dizzy > 0.0 { Pad {} } else { pad }, dt)
+    r.hero.x = std.num.clamp(r.hero.x, 0.5, wide - 0.5)
+
+    r.next -= dt
+    if r.next <= 0.0 && r.time < RAIN - 1.5 {
+        // It gets busier.
+        r.next = 0.62 - r.time * 0.011
+        let luck = random(mut seed)
+        let what: Drop = if luck < 0.27 { .Bomb } else if luck < 0.36 { .Gem } else { .Coin }
+        let speed = 4.2 + r.time * 0.1 + if what == .Gem { 2.0 } else { 0.0 }
+        r.falling.push(Falling { x: 0.8 + random(mut seed) * (wide - 1.6), vy: speed, what })
+    }
+    let hero = r.hero
+    for f in mut r.falling {
+        f.y += f.vy * dt
+        let is_near = (f.x - hero.x).abs() < 0.75 && f.y > hero.y - 1.2 && f.y < hero.y + 0.2
+        if is_near && r.dizzy == 0.0 {
+            match f.what {
+                .Coin => r.points += 1
+                .Gem => r.points += 3
+                .Bomb => {
+                    r.points -= std.num.min(r.points, 3)
+                    r.dizzy = 0.9
+                }
+            }
+            burst(mut puffs, f.x, f.y, if f.what == .Bomb { RED } else if f.what == .Gem { WHITE } else { GOLD })
+            f.y = 99.0
+        }
+    }
+    r.falling.retain { f => f.y < 10.2 }
+}

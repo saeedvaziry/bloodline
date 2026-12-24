@@ -1,0 +1,74 @@
+namespace cast
+
+/// A page that a plugin draws itself, in place of the rows. `Reply.canvas` opens it, and `Plugin.draw` fills it, from the
+/// back to the front. Everything is in points, from the top left. A color is `"#RRGGBB"`, `"#RRGGBBAA"` to see through it,
+/// or empty for the color of text, which is light in dark mode.
+@derive(bind.Pack)
+pub struct Canvas {
+    /// How large it is. Draw for this size, because it is not the same with every theme.
+    width: f64 = 0.0
+    height: f64 = 0.0
+    /// Seconds since it was drawn before, and 0.0 the first time after it was opened. Move things by this.
+    passed: f64 = 0.0
+    /// Draws it again right away, up to 60 times a second. Without this it is drawn again after an `Input`, and after a
+    /// `Reply` with `.Search`.
+    moves: bool = false
+    shapes: Vec<Shape> = []
+}
+
+@derive(Copy, Eq, bind.Pack)
+pub struct Spot { x: f64, y: f64 }
+
+@derive(Copy, Eq, bind.Pack)
+pub struct Area { x: f64, y: f64, width: f64, height: f64 }
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Align { Left, Center, Right }
+
+/// What `Canvas` can show. Its functions make these.
+@derive(bind.Pack)
+pub enum Shape {
+    Box { area: Area, radius: f64, color: str }
+    Oval { area: Area, color: str }
+    Polygon { spots: Vec<Spot>, color: str }
+    Line { spots: Vec<Spot>, thickness: f64, color: str }
+    Text { text: str, at: Spot, size: f64, align: Align, color: str }
+    Icon { icon: str, area: Area, color: str }
+}
+
+/// What the user does on a canvas. Esc is not among them: it always goes back.
+@derive(bind.Pack)
+pub enum Input {
+    /// Named by its place on a US keyboard, as in `Hotkey`: `"left"`, `"space"`, `"a"`. Comes once, however long the key is held.
+    KeyDown(str)
+    KeyUp(str)
+    MouseDown(Spot)
+    /// The mouse moves with its button down. It can be outside of the canvas.
+    MouseDrag(Spot)
+    MouseUp(Spot)
+}
+
+/// A box, with round corners unless `radius` is 0.
+pub fn Canvas.rect(mut c: Canvas, area: Area, radius: f64, color: str) { c.shapes.push(.Box { area, radius, color: color.clone() }) }
+
+/// The largest oval in `area`.
+pub fn Canvas.oval(mut c: Canvas, area: Area, color: str) { c.shapes.push(.Oval { area, color: color.clone() }) }
+
+/// Fills what is between the spots.
+pub fn Canvas.polygon(mut c: Canvas, move spots: Vec<Spot>, color: str) { c.shapes.push(.Polygon { spots, color: color.clone() }) }
+
+/// A line from spot to spot, with round ends.
+pub fn Canvas.line(mut c: Canvas, move spots: Vec<Spot>, thickness: f64, color: str) {
+    c.shapes.push(.Line { spots, thickness, color: color.clone() })
+}
+
+/// One line of text. `at` is its top left, or the middle or the right of its top.
+pub fn Canvas.text(mut c: Canvas, text: str, at: Spot, size: f64, align: Align, color: str) {
+    c.shapes.push(.Text { text: text.clone(), at, size, align, color: color.clone() })
+}
+
+/// An SF Symbol, an emoji or the path of a file, in the middle of `area`. A picture fills it. As `Item.icon`, but not from the web.
+pub fn Canvas.icon(mut c: Canvas, icon: str, area: Area, color: str) { c.shapes.push(.Icon { icon: icon.clone(), area, color: color.clone() }) }
+
+/// Whether `at` is in it, for a click.
+pub fn Area.has(a: Area, at: Spot) -> bool { at.x >= a.x && at.x < a.x + a.width && at.y >= a.y && at.y < a.y + a.height }

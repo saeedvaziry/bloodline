@@ -15,6 +15,8 @@ pub enum Page {
     Alias(Row)
     /// The choices for a setting of a plugin.
     Setting(Changeable)
+    /// What a plugin draws itself.
+    Canvas(Shown)
 }
 
 /// A setting, and what is picked for it.
@@ -29,15 +31,21 @@ pub fn settings_row() -> Row {
 
 // Going around
 
-priv fn App.open_page(mut a: App, move page: Page, query: str) needs { Everything } {
+/// Has Esc come back to the page that is open now.
+pub fn App.remember_page(mut a: App) needs { Cocoa, cast.Mac } {
     a.back.push(Place { page: a.page.clone(), query: a.panel.query(), list: a.list.clone() })
+}
+
+priv fn App.open_page(mut a: App, move page: Page, query: str) needs { Everything } {
+    a.remember_page()
     a.enter(move page)
     a.set_query(query)
 }
 
 /// Changes the page, but not yet what is in it.
-priv fn App.enter(mut a: App, move page: Page) needs { Cocoa, cast.Mac } {
+pub fn App.enter(mut a: App, move page: Page) needs { Cocoa, cast.Mac } {
     let was_recording = a.page is .Record(_)
+    a.stop_canvas()
     a.page = page
     a.note = ""
     a.marked = .None
@@ -119,7 +127,7 @@ priv fn App.finish(mut a: App, text: str) needs { Everything } {
 
 pub fn App.page_placeholder(a: App) needs { Cocoa, cast.Mac } {
     let text = match a.page {
-        .Search | .Answer => a.panel.theme.placeholder.clone()
+        .Search | .Answer | .Canvas(_) => a.panel.theme.placeholder.clone()
         .Settings => "Find something to change"
         .Actions(_) => "Find an action"
         .Record(_) => "Press the new shortcut"
@@ -133,6 +141,7 @@ pub fn App.page_rows(mut a: App) -> Vec<Row> needs { Everything } {
     let query = a.panel.query().trim().clone()
     match a.page.clone() {
         .Search | .Answer => a.found_rows()
+        .Canvas(_) => []
         .Settings => a.settings_rows(query)
         .Actions(target) => a.action_rows(target, query)
         .Record(target) => {
@@ -370,6 +379,7 @@ pub fn App.foot(a: App) -> Option<Foot> needs { Cocoa, cast.Mac } {
             if !a.list.rows.is_empty() { hints.push(Hint { label: "Choose", caps: enter }) }
             hints.push(Hint { label: "Back", caps: esc })
         }
+        .Canvas(_) => hints.push(Hint { label: "Back", caps: esc })
         .Alias(_) => {
             hints.push(Hint { label: "Save", caps: enter })
             hints.push(Hint { label: "Cancel", caps: esc })
@@ -386,6 +396,7 @@ pub fn App.foot(a: App) -> Option<Foot> needs { Cocoa, cast.Mac } {
         .Settings => "Settings"
         .Actions(target) => target.item.title.clone()
         .Setting(target) => target.setting.title.clone()
+        .Canvas(shown) => a.name_of(shown.plugin)
         .Record(_) => if a.note.is_empty() { NEEDS_MODIFIER.clone() } else { a.note.clone() }
         _ => a.note.clone()
     }
@@ -592,6 +603,7 @@ pub fn App.key_down(mut a: App, event: cast.Id) -> bool needs { Everything } {
     if !a.panel.is_visible() { return false }
     let keys = Keys { key: Cocoa.key_code(event).to_u32(), modifiers: modifiers_of(Cocoa.modifier_flags(event)) }
     if a.page.clone() is .Record(target) { return a.record(target, keys) }
+    if a.page is .Canvas(_) { return a.key_on_canvas(event, keys.key, true) }
     if a.marked is .Some(at) { if keys.modifiers == 0 && a.key_in_menu(keys, at) { return true } }
     a.number_at = 0
     if keys.modifiers != CMD { return false }
@@ -627,6 +639,7 @@ priv fn App.pin_selected(mut a: App) needs { Everything } {
 pub fn App.modifiers_changed(mut a: App, event: cast.Id) needs { Everything } {
     if !a.panel.is_visible() { return }
     let held = modifiers_of(Cocoa.modifier_flags(event))
+    if a.page is .Canvas(_) { return }
     if a.page is .Record(_) {
         if a.list.rows.is_empty() { return }
         // Shows what is held so far.

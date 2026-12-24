@@ -1,0 +1,90 @@
+namespace bloodline
+
+/// A picture in memory to draw on.
+pub extern service Paper {
+    @objc("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:")
+    fn sheet(bitmap: cast.Id, planes: u64, width: i64, height: i64, bits: i64, samples: i64, alpha: bool, planar: bool, space: cast.Id, row: i64, pixel: i64) -> cast.Id;
+    @objc("graphicsContextWithBitmapImageRep:") fn pen(cls: cast.Id, sheet: cast.Id) -> cast.Id;
+    @objc("graphicsContextWithCGContext:flipped:") fn flipped(cls: cast.Id, canvas: cast.Id, on: bool) -> cast.Id;
+    @objc("setCurrentContext:") fn use_pen(cls: cast.Id, pen: cast.Id);
+    @objc("scaleXBy:yBy:") fn scale(transform: cast.Id, x: f64, y: f64);
+    @objc("bitmapData") fn pixels(sheet: cast.Id) -> u64;
+    @objc("colorAtX:y:") fn color_at(sheet: cast.Id, x: i64, y: i64) -> cast.Id;
+    @objc("redComponent") fn red(color: cast.Id) -> f64;
+    @objc("greenComponent") fn green(color: cast.Id) -> f64;
+    @objc("alphaComponent") fn alpha(color: cast.Id) -> f64;
+}
+
+/// Everything drawn after this goes on a sheet of this size, and counts from the top left as in the panel.
+priv fn new_sheet(width: i64, height: i64) -> cast.Id needs { Cocoa, cast.Mac, Paper } {
+    let sheet = Paper.sheet(cast.Mac.alloc(cast.Mac.ns_bitmap()), 0, width, height, 8, 4, true, false, cast.ns("NSDeviceRGBColorSpace"), 0, 0)
+    let contexts = Cocoa.ns_context()
+    let pen = Paper.flipped(contexts, Cocoa.canvas(Paper.pen(contexts, sheet)), true)
+    Paper.use_pen(contexts, pen)
+    let turn = Cocoa.transform(Cocoa.ns_transform())
+    Cocoa.move_by(turn, 0.0, height.to_f64())
+    Paper.scale(turn, 1.0, -1.0)
+    Cocoa.apply(turn)
+    sheet
+}
+
+priv fn no_window() -> Panel {
+    let none = cast.Id.from_address(0)
+    Panel { window: none, box: none, frame: none, field: none, list: none, menu: none, theme: cast.Theme {} }
+}
+
+/// How red, green and solid the sheet is at a place.
+priv fn seen(sheet: cast.Id, x: i64, y: i64) -> str needs { Paper } {
+    let color = Paper.color_at(sheet, x, y)
+    let solid = Paper.alpha(color)
+    if solid < 0.1 { return "nothing" }
+    if solid < 0.9 { return "thin" }
+    if Paper.red(color) > 0.8 { "red" } else if Paper.green(color) > 0.8 { "green" } else { "other" }
+}
+
+test "shapes are where the plugin puts them, counted from the top left, and later ones are on top" {
+    provide { std.Unsafe } {
+        provide { Cocoa, cast.Mac, Paper } {
+            let pool = Cocoa.pool_push()
+            let sheet = new_sheet(100, 100)
+            let c = cast.Canvas {}
+            c.rect(cast.Area { x: 0.0, y: 0.0, width: 40.0, height: 20.0 }, 0.0, "#FF0000")
+            c.oval(cast.Area { x: 10.0, y: 0.0, width: 20.0, height: 20.0 }, "#00FF00")
+            c.polygon([cast.Spot { x: 60.0, y: 0.0 }, cast.Spot { x: 100.0, y: 0.0 }, cast.Spot { x: 100.0, y: 40.0 }], "#FF0000")
+            c.line([cast.Spot { x: 10.0, y: 60.0 }, cast.Spot { x: 50.0, y: 60.0 }], 6.0, "#00FF00")
+            c.rect(cast.Area { x: 60.0, y: 60.0, width: 30.0, height: 30.0 }, 99.0, "#FF000080")
+            c.rect(cast.Area { x: 0.0, y: 90.0, width: -5.0, height: 5.0 }, 4.0, "#FF0000") // Turned inside out, but no crash.
+            for shape in c.shapes { no_window().draw_shape(shape) }
+            assert seen(sheet, 3, 3) == "red" && seen(sheet, 20, 10) == "green" && seen(sheet, 20, 30) == "nothing"
+            assert seen(sheet, 95, 10) == "red" && seen(sheet, 65, 20) == "nothing"
+            assert seen(sheet, 30, 61) == "green" && seen(sheet, 30, 66) == "nothing"
+            assert seen(sheet, 75, 75) == "thin" && seen(sheet, 61, 61) == "nothing" // The corners are round.
+            Cocoa.pool_pop(pool)
+        }
+    }
+}
+
+test "text goes to the side that it should" {
+    provide { std.Unsafe } {
+        provide { Cocoa, cast.Mac, Paper } {
+            let pool = Cocoa.pool_push()
+            let at = cast.Spot { x: 50.0, y: 10.0 }
+            for align in [cast.Align.Left, cast.Align.Right, cast.Align.Center] {
+                let sheet = new_sheet(100, 40)
+                no_window().draw_shape(.Text { text: "████", at, size: 10.0, align, color: "#FF0000" })
+                let is_left = seen(sheet, 44, 16) != "nothing"
+                let is_right = seen(sheet, 56, 16) != "nothing"
+                assert is_left == (align != .Left) && is_right == (align != .Right)
+                assert seen(sheet, 50, 35) == "nothing"
+            }
+            Cocoa.pool_pop(pool)
+        }
+    }
+}
+
+test "a color can be seen through, and has to be written in full" {
+    let half = parse_color("#FF000080")?
+    assert half.red == 1.0 && half.alpha > 0.5 && half.alpha < 0.51
+    assert parse_color("#00FF00")?.alpha == 1.0
+    assert (try parse_color("#FF00")).is_err() && (try parse_color("")).is_err()
+}

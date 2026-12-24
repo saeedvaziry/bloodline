@@ -78,6 +78,8 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 | `actions` | `⌘K` is pressed on an item, and on each key in that menu | Quick, like `search` |
 | `act` | One of those actions is picked | Gets the `id` of the item and of the action |
 | `fetched` | Something from `out.fetch` arrived, or did not | Changes nothing on the screen unless `out` says so, like `tick` |
+| `draw` | A canvas is open, up to 60 times a second | Stay under 5 milliseconds |
+| `input` | A key or the mouse is used on that canvas | The canvas is drawn again after it |
 | `tick` | Every `Info.every` seconds, also when the panel is closed | At most twice a second, unless `out.again` asks for more. Holds up the panel too |
 
 **Commands**
@@ -109,6 +111,11 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
   the selected one is at the bottom, so still give each a good one. 8 columns suit emoji and symbols, 4 suit pictures.
 - It works for the plugin's keyword, and for `out.items` after `run`. In the list for every query, rows stay rows.
 - Use it when people choose by looking. Leave `columns` at 0 when they have to read, such as for messages and errors.
+
+**A canvas**
+- `out.canvas = "game"` from `run` opens a page that the plugin draws itself, instead of rows: a game, a chart, a clock, a color picker.
+  `draw` fills it, and `input` gets the keys and the mouse. See "A page of your own" below.
+- Use it for what rows and grids cannot show. A list on a canvas has no search, pins or shortcuts.
 
 **A dropdown**
 - `dropdown` in `info` puts a menu next to the search field while the keyword is typed, for one choice that changes the whole list: a site, a
@@ -170,11 +177,12 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 - One that another app has taken does nothing, without an error. `alt+space` opens Bloodline.
 
 **Memory**
-- A plugin remembers only `me.items` (rows) and `me.vars` (text by name). Both are gone after a reload, a crash or a save of the
-  source. Keep what matters in a file.
+- A plugin remembers only `me.items` (rows), `me.vars` (text by name) and what it gave to `me.keep(name, value)`, which takes any type with
+  `@derive(bind.Pack)`. `me.kept<Game>(name)` gets it back. All of it is gone after a reload, a crash or a save of the source. Keep what
+  matters in a file.
 
 **Replacing a built-in**
-- A plugin named `apps`, `calc`, `clipboard`, `emoji`, `gif`, `look`, `manage`, `system` or `web` replaces the one that comes with the app. Start from its
+- A plugin named `apps`, `calc`, `clipboard`, `emoji`, `gif`, `look`, `manage`, `party`, `system` or `web` replaces the one that comes with the app. Start from its
   source in `examples/`, and delete the folder to go back.
 - `look` holds the theme.
 
@@ -192,6 +200,8 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 | [`emoji.blood`](examples/emoji.blood) | A long fixed list with a search of its own, in a grid, a dropdown, and typing into the app in front. The list is in `names.blood`: 90 KB, do not read all of it |
 | [`gif.blood`](examples/gif.blood) | A grid of pictures from the web, a dropdown, a key that the user has to get, and problems with a request |
 | [`apps.blood`](examples/apps.blood) | Listing files, with their icons |
+| [`sketch.blood`](examples/sketch.blood) | A canvas that stands still, the mouse, and keeping a value between calls |
+| [`party.blood`](examples/party.blood) | A game on a canvas that moves, with a file for the best results. `game.blood` has its rules, `paint.blood` how it looks, and `run.blood`, `rain.blood`, `ice.blood` and `maps.blood` the levels |
 | [`look.blood`](examples/look.blood) | The theme |
 | [`manage.blood`](examples/manage.blood) | Writing files, a progress bar with an icon that spins, and controlling the app |
 
@@ -305,6 +315,48 @@ fn act(mut me: cast.Memory, id: str, action: str, mut out: cast.Reply) {
     out.toast = "Did $action with $id"
 }
 ```
+
+**A page of your own.** `run` opens a canvas, `draw` fills it from the back to the front, and `input` changes what is on it:
+
+```blood
+@derive(bind.Pack)
+pub struct Ball { x: f64 = 40.0, speed: f64 = 120.0 }
+
+fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) { out.canvas = "ball" }
+
+fn draw(mut me: cast.Memory, id: str, mut out: cast.Canvas) {
+    let ball = me.kept<Ball>("ball") ?? Ball {}
+    ball.x += ball.speed * std.num.min(out.passed, 0.05)
+    if ball.x > out.width { ball.x = 0.0 }
+    out.oval(cast.Area { x: ball.x, y: out.height / 2.0, width: 30.0, height: 30.0 }, "#E5484D")
+    out.text("Space makes it faster", cast.Spot { x: out.width / 2.0, y: 20.0 }, 15.0, .Center, "")
+    out.moves = true
+    me.keep("ball", ball)
+}
+
+fn input(mut me: cast.Memory, id: str, event: cast.Input, mut out: cast.Reply) {
+    let ball = me.kept<Ball>("ball") ?? Ball {}
+    if event is .KeyDown(key) && key == "space" { ball.speed += 60.0 }
+    me.keep("ball", ball)
+}
+```
+
+- `kit/canvas.blood` has the shapes: `rect`, `oval`, `polygon`, `line`, `text` and `icon`, which is an SF Symbol, an emoji or a picture file. Points count
+  from the top left. Use `out.width` and `out.height`, because the size depends on the theme.
+- Colors are `"#RRGGBB"` or `"#RRGGBBAA"`. An empty one is the color of text. The panel shows through where nothing is drawn, so use it for
+  text there, or fill the whole canvas first.
+- `out.moves = true` draws again at once. Leave it out when nothing moves. The canvas is still drawn again after an input, and after
+  `out.then = .Search` from `tick`.
+- Move things by `out.passed`, the seconds since the last `draw`, never by a fixed step. Limit it as above, because it can be long after a
+  time without `moves`.
+- Keys are named as in a hotkey: `"left"`, `"space"`, `"a"`. A held key comes once, so remember it from `.KeyDown` to `.KeyUp`. Esc always goes
+  back, and `⌘` and the other modifiers do not come. Say on the canvas what the keys do.
+- The canvas closes when the panel does, without a word to the plugin, and a held key then never goes up. So forget held keys in `run`, and
+  let a game wait there until the player is ready.
+- From `input`, `out` works as in `tick`: `out.then = .Hide` closes the panel, `out.query = .Some("")` goes to the rows.
+- For anything else, such as a gradient, call AppKit in `draw`. It draws on the canvas too, under the shapes.
+- Test `draw` with `cast.Canvas { width: 680.0, height: 436.0, passed: 0.016 }` and look at `out.shapes`. Keep the rules of a game in functions
+  that do not draw, and test those.
 
 **A setting.** This goes in `Info`, and `me.setting("sides")` is then `"6"` or `"20"`:
 

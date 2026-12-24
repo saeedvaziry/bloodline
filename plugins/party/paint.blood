@@ -1,0 +1,431 @@
+namespace party
+
+/// Turns tiles into points. `x` is what is at the left of the screen.
+@derive(Copy)
+priv struct Lens { size: f64, x: f64 = 0.0 }
+
+priv fn Lens.area(l: Lens, x: f64, y: f64, width: f64, height: f64) -> cast.Area {
+    cast.Area { x: (x - l.x) * l.size, y: y * l.size, width: width * l.size, height: height * l.size }
+}
+
+priv fn Lens.spot(l: Lens, x: f64, y: f64) -> cast.Spot { cast.Spot { x: (x - l.x) * l.size, y: y * l.size } }
+
+/// An oval around a middle.
+priv fn Lens.oval(l: Lens, mut out: cast.Canvas, x: f64, y: f64, width: f64, height: f64, color: str) {
+    out.oval(l.area(x - width / 2.0, y - height / 2.0, width, height), color)
+}
+
+priv fn Lens.rect(l: Lens, mut out: cast.Canvas, x: f64, y: f64, width: f64, height: f64, radius: f64, color: str) {
+    out.rect(l.area(x, y, width, height), radius * l.size, color)
+}
+
+pub fn Game.paint(g: Game, mut out: cast.Canvas) {
+    let lens = Lens { size: out.height / HIGH }
+    match g.scene {
+        .Board => g.paint_board(mut out, lens)
+        .Run => g.paint_run(mut out, Lens { x: g.run.camera, ..lens })
+        .Rain => g.paint_rain(mut out, lens)
+        .Ice => g.paint_ice(mut out, lens)
+        .Result => g.paint_result(mut out, lens)
+    }
+    if g.is_paused {
+        shade(mut out)
+        out.text("Ready?", cast.Spot { x: out.width / 2.0, y: out.height * 0.34 }, 44.0, .Center, "#FFFFFF")
+        out.text("Press any key to go on, or M for the board", cast.Spot { x: out.width / 2.0, y: out.height * 0.5 }, 15.0, .Center, "#FFFFFFCC")
+    }
+}
+
+priv fn shade(mut out: cast.Canvas) { out.rect(cast.Area { x: 0.0, y: 0.0, width: out.width, height: out.height }, 0.0, "#00000099") }
+
+priv fn fill(mut out: cast.Canvas, color: str) { out.rect(cast.Area { x: 0.0, y: 0.0, width: out.width, height: out.height }, 0.0, color) }
+
+// Who is there
+
+@derive(Copy)
+priv struct Pose { x: f64, y: f64, size: f64 = 1.0, side: f64 = 1.0, stride: f64 = 0.0, is_flying: bool = false }
+
+/// A drop with a face and feet. `y` is where the feet are.
+priv fn Lens.drip(l: Lens, mut out: cast.Canvas, p: Pose, color: str) {
+    let s = p.size
+    let swing = if p.is_flying { 0.12 } else { std.f64.sin(p.stride * 3.2) * 0.17 }
+    let lift = if p.is_flying { 0.08 } else { 0.0 }
+    l.oval(mut out, p.x - 0.17 * s + swing * s, p.y - (0.07 + lift) * s, 0.3 * s, 0.17 * s, "#3A0D12")
+    l.oval(mut out, p.x + 0.17 * s - swing * s, p.y - 0.07 * s, 0.3 * s, 0.17 * s, "#3A0D12")
+    let spots: Vec<cast.Spot> = []
+    for i in 0..40 {
+        let t = i.to_f64() * std.f64.TAU / 40.0
+        let half = std.f64.sin(t / 2.0)
+        // The tip hangs back.
+        let bend = std.num.max(std.f64.cos(t) - 0.4, 0.0)
+        let x = std.f64.sin(t) * half * std.f64.sqrt(half) * 0.52 - bend * bend * 0.35 * p.side
+        spots.push(l.spot(p.x + x * s, p.y - (0.6 + std.f64.cos(t) * 0.52) * s))
+    }
+    out.polygon(move spots, color)
+    l.oval(mut out, p.x - 0.22 * p.side * s, p.y - 0.46 * s, 0.13 * s, 0.26 * s, "#FFFFFF44")
+    for eye in [0.02f64, 0.26] {
+        l.oval(mut out, p.x + eye * p.side * s, p.y - 0.47 * s, 0.2 * s, 0.26 * s, "#FFFFFF")
+        l.oval(mut out, p.x + (eye + 0.04) * p.side * s, p.y - 0.45 * s, 0.1 * s, 0.14 * s, "#1C1014")
+    }
+}
+
+priv fn Lens.clot(l: Lens, mut out: cast.Canvas, c: Clot, time: f64) {
+    if c.flat > 0.0 {
+        l.oval(mut out, c.x, c.y - 0.1, 1.0, 0.2, "#5B2A86")
+        return
+    }
+    let step = std.f64.sin(time * 11.0) * 0.08
+    l.oval(mut out, c.x - 0.2, c.y - 0.08 + step.min(0.0), 0.32, 0.2, "#2C1244")
+    l.oval(mut out, c.x + 0.2, c.y - 0.08 - step.max(0.0), 0.32, 0.2, "#2C1244")
+    l.rect(mut out, c.x - 0.42, c.y - 0.82, 0.84, 0.72, 0.32, "#6F36A5")
+    for way in [-1.0f64, 1.0] {
+        let x = c.x + way * 0.17
+        l.oval(mut out, x, c.y - 0.48, 0.2, 0.24, "#FFFFFF")
+        l.oval(mut out, x + 0.03 * c.vx.signum(), c.y - 0.46, 0.09, 0.12, "#1C1014")
+        out.line([l.spot(c.x + way * 0.3, c.y - 0.7), l.spot(c.x + way * 0.08, c.y - 0.6)], 0.07 * l.size, "#2C1244")
+    }
+}
+
+priv fn Lens.coin(l: Lens, mut out: cast.Canvas, x: f64, y: f64, time: f64) {
+    let wide = 0.16 + std.f64.cos(time * 4.0 + x * 0.5).abs() * 0.38
+    l.oval(mut out, x, y, wide, 0.56, "#D98E04")
+    l.oval(mut out, x, y, wide * 0.72, 0.42, "#FFD54A")
+}
+
+priv fn Game.paint_puffs(g: Game, mut out: cast.Canvas, l: Lens) {
+    for p in g.puffs {
+        let size = 0.26 * (1.0 - p.age / PUFF)
+        let color: str = if p.kind == GOLD { "#FFD54A" } else if p.kind == PURPLE { "#6F36A5" } else if p.kind == RED { "#D7263D" } else { "#FFFFFF" }
+        l.oval(mut out, p.x, p.y, size, size, color)
+    }
+}
+
+/// A line of facts at the top.
+priv fn plate(mut out: cast.Canvas, x: f64, width: f64) { out.rect(cast.Area { x, y: 12.0, width, height: 28.0 }, 14.0, "#00000066") }
+
+priv fn count(mut out: cast.Canvas, text: str, right: f64) {
+    plate(mut out, right - 96.0, 96.0)
+    out.oval(cast.Area { x: right - 86.0, y: 18.0, width: 16.0, height: 16.0 }, "#FFD54A")
+    out.text(text, cast.Spot { x: right - 14.0, y: 17.0 }, 14.0, .Right, "#FFFFFF")
+}
+
+/// Three stars in a row around `x`, the first `count` of them full.
+priv fn stars_at(mut out: cast.Canvas, x: f64, y: f64, size: f64, count: u64, empty: str) {
+    for i in 0..3 {
+        let area = cast.Area { x: x + (i.to_f64() - 1.5) * size, y, width: size, height: size }
+        out.icon("star.fill", area, if i < count { "#FFCB2E" } else { empty })
+    }
+}
+
+// The board
+
+priv fn Game.paint_board(g: Game, mut out: cast.Canvas, l: Lens) {
+    fill(mut out, "#2C7FB8")
+    for i in 0..7 {
+        // Waves.
+        let y = 1.4 + i.to_f64() * 1.7
+        let x = std.f64.sin(g.time * 0.6 + i.to_f64() * 1.7) * 0.5 + (i * 5 % 17).to_f64()
+        out.line([l.spot(x, y), l.spot(x + 0.5, y - 0.12), l.spot(x + 1.0, y)], 2.5, "#FFFFFF44")
+    }
+    let wide = out.width / l.size
+    l.oval(mut out, wide / 2.0, 6.75, wide * 1.02, 8.6, "#E8D29A")
+    l.oval(mut out, wide / 2.0, 6.55, wide * 0.96, 7.9, "#6CBF5B")
+    l.oval(mut out, wide * 0.32, 7.9, 4.6, 2.2, "#5DAE4D")
+    l.oval(mut out, wide * 0.7, 6.9, 5.4, 2.4, "#5DAE4D")
+    for t in [0.19f64, 0.41, 0.6, 0.79] {
+        let x = wide * t
+        let y = if t < 0.3 || t > 0.7 { 8.9 } else { 4.4 }
+        l.rect(mut out, x - 0.09, y - 0.5, 0.18, 0.6, 0.05, "#7A4B2A")
+        l.oval(mut out, x, y - 1.0, 1.1, 1.3, "#2F8F4E")
+    }
+
+    for i in 0..LEVELS - 1 {
+        let color: str = if g.is_open(i + 1) { "#FFFFFF" } else { "#FFFFFF66" }
+        for k in 2..9 {
+            let spot = space(i.to_f64() + k.to_f64() / 10.0, out.width, out.height)
+            out.oval(cast.Area { x: spot.x - 3.5, y: spot.y - 3.5, width: 7.0, height: 7.0 }, color)
+        }
+    }
+    for i in 0..LEVELS {
+        let spot = space(i.to_f64(), out.width, out.height)
+        let is_open = g.is_open(i)
+        let around = if i == g.at { 30.0 + std.f64.sin(g.time * 5.0) * 2.0 } else { 27.0 }
+        out.oval(cast.Area { x: spot.x - around, y: spot.y - around * 0.8 + 4.0, width: around * 2.0, height: around * 1.6 }, "#00000033")
+        out.oval(cast.Area { x: spot.x - around, y: spot.y - around * 0.8, width: around * 2.0, height: around * 1.6 }, "#FFFFFF")
+        out.oval(cast.Area { x: spot.x - 23.0, y: spot.y - 18.0, width: 46.0, height: 36.0 }, if is_open { level(i).color } else { "#8A9099" })
+        if !is_open {
+            out.icon("lock.fill", cast.Area { x: spot.x - 11.0, y: spot.y - 11.0, width: 22.0, height: 22.0 }, "#FFFFFF")
+        } else {
+            if i != g.at { out.text("${i + 1}", cast.Spot { x: spot.x, y: spot.y - 13.0 }, 20.0, .Center, "#FFFFFF") }
+            stars_at(mut out, spot.x, spot.y + 24.0, 17.0, g.stars[i], "#00000033")
+        }
+    }
+    let here = space(g.walked, out.width, out.height)
+    let is_walking = (g.at.to_f64() - g.walked).abs() > 0.01
+    let hop = if is_walking { std.f64.sin(g.time * 14.0).abs() * 0.4 } else { 0.0 }
+    let side = if g.at.to_f64() < g.walked { -1.0 } else { 1.0 }
+    l.drip(mut out, Pose { x: here.x / l.size, y: here.y / l.size + 0.15 - hop, size: 1.35, side, stride: if is_walking { g.time * 4.0 } else { 0.0 } }, HERO)
+
+    out.text("Drip Party", cast.Spot { x: out.width / 2.0, y: 16.0 }, 34.0, .Center, "#FFFFFF")
+    let total: u64 = 0
+    for s in g.stars { total += s }
+    plate(mut out, out.width - 96.0, 82.0)
+    out.icon("star.fill", cast.Area { x: out.width - 88.0, y: 15.0, width: 22.0, height: 22.0 }, "#FFCB2E")
+    out.text("$total / ${LEVELS * 3}", cast.Spot { x: out.width - 26.0, y: 17.0 }, 14.0, .Right, "#FFFFFF")
+
+    let now = level(g.at)
+    let card = cast.Area { x: out.width / 2.0 - 220.0, y: out.height - 74.0, width: 440.0, height: 60.0 }
+    out.rect(card, 16.0, "#10202CDD")
+    out.text("${g.at + 1}. ${now.name}", cast.Spot { x: card.x + 18.0, y: card.y + 10.0 }, 17.0, .Left, "#FFFFFF")
+    out.text(now.hint, cast.Spot { x: card.x + 18.0, y: card.y + 34.0 }, 12.5, .Left, "#FFFFFFBB")
+    out.text("← → to walk", cast.Spot { x: card.x + card.width - 18.0, y: card.y + 12.0 }, 12.0, .Right, "#FFFFFFBB")
+    out.text("↩ to play", cast.Spot { x: card.x + card.width - 18.0, y: card.y + 33.0 }, 12.0, .Right, "#FFFFFFBB")
+    if !g.note.is_empty() { out.text(g.note, cast.Spot { x: 16.0, y: 18.0 }, 12.0, .Left, "#FFFFFF") }
+}
+
+pub const HERO: str = "#D7263D"
+
+// Running
+
+priv struct Look { sky: str, far: str, ground: str, top: str, brick: str }
+
+priv fn look_of(level: u64) -> Look {
+    match level {
+        0 => Look { sky: "#8FD6F5", far: "#A5DDA0", ground: "#8A5A35", top: "#5DBB4A", brick: "#C97B4A" }
+        2 => Look { sky: "#1A1433", far: "#2C2354", ground: "#40356E", top: "#8C6FE0", brick: "#6A58B0" }
+        _ => Look { sky: "#2B0D12", far: "#441820", ground: "#4A3B42", top: "#85676F", brick: "#74525A" }
+    }
+}
+
+priv fn Game.paint_run(g: Game, mut out: cast.Canvas, l: Lens) {
+    let r = g.run
+    let map = map_of(r.level)
+    let look = look_of(r.level)
+    let wide = out.width / l.size
+    fill(mut out, look.sky)
+    paint_far(mut out, Lens { x: 0.0, ..l }, r.level, l.x, look.far, wide)
+
+    let first = std.f64.floor(l.x).to_i64()
+    let last = first + wide.to_i64() + 2
+    for c in first..last {
+        for row in 0..map.len().to_i64() {
+            let x = c.to_f64()
+            let y = row.to_f64()
+            match tile(map, c, row) {
+                '=' => {
+                    l.rect(mut out, x + 0.02, y + 0.02, 0.96, 0.96, 0.12, look.brick)
+                    l.rect(mut out, x + 0.1, y + 0.1, 0.8, 0.16, 0.08, "#FFFFFF33")
+                }
+                '?' => {
+                    let is_empty = r.is_taken(c, row)
+                    l.rect(mut out, x + 0.02, y + 0.02, 0.96, 0.96, 0.18, if is_empty { "#8C7A5A" } else { "#F2A71B" })
+                    if !is_empty { out.icon("drop.fill", l.area(x + 0.15, y + 0.15, 0.7, 0.7), "#FFF3C4") }
+                }
+                'o' => { if !r.is_taken(c, row) { l.coin(mut out, x + 0.5, y + 0.5, r.time) } }
+                '^' => {
+                    for k in 0..2 {
+                        let from = x + k.to_f64() * 0.5
+                        out.polygon([l.spot(from, y + 1.0), l.spot(from + 0.25, y + 0.35), l.spot(from + 0.5, y + 1.0)], "#D9DDE8")
+                    }
+                }
+                'f' => {
+                    l.rect(mut out, x + 0.45, y - 4.0, 0.12, 5.0, 0.06, "#F5F5F5")
+                    let wave = std.f64.sin(r.time * 5.0) * 0.12
+                    out.polygon([l.spot(x + 0.57, y - 3.9), l.spot(x + 2.1, y - 3.3 + wave), l.spot(x + 0.57, y - 2.6)], HERO)
+                    l.oval(mut out, x + 0.51, y - 4.05, 0.36, 0.36, "#FFD54A")
+                }
+                _ => {}
+            }
+        }
+    }
+    for c in first..last {
+        if tile(map, c, 11) != 'b' { continue }
+        let y = fire(c, r.time)
+        l.oval(mut out, c.to_f64() + 0.5, y, 0.95, 0.95, "#FF6A1A66")
+        l.oval(mut out, c.to_f64() + 0.5, y, 0.7, 0.7, "#FF8A1F")
+        l.oval(mut out, c.to_f64() + 0.5, y, 0.36, 0.36, "#FFE9A8")
+    }
+    // The ground is one piece from side to side, or there would be lines between its tiles.
+    for row in 0..map.len().to_i64() {
+        let from = first
+        while from < last {
+            let kind = tile(map, from, row)
+            let to = from + 1
+            while to < last && same_ground(kind, tile(map, to, row)) { to += 1 }
+            let area = l.area(from.to_f64(), row.to_f64(), (to - from).to_f64(), 1.02)
+            if kind == '#' { out.rect(area, 0.0, look.ground) }
+            if kind == 'w' || kind == 'b' {
+                out.rect(cast.Area { y: area.y + l.size * (0.2 + std.f64.sin(r.time * 3.0) * 0.06), ..area }, 0.0, "#FF6A1A")
+                out.rect(cast.Area { y: area.y + l.size * (0.2 + std.f64.sin(r.time * 3.0) * 0.06), height: 4.0, ..area }, 2.0, "#FFD27A")
+            }
+            from = to
+        }
+    }
+    for c in first..last {
+        for row in 1..map.len().to_i64() {
+            if tile(map, c, row) == '#' && tile(map, c, row - 1) != '#' { l.rect(mut out, c.to_f64() - 0.02, row.to_f64(), 1.04, 0.24, 0.0, look.top) }
+        }
+    }
+    for c in r.clots { l.clot(mut out, c, r.time) }
+    let hero = r.hero
+    // It blinks while nothing can hurt it.
+    if r.safe == 0.0 || (r.safe * 12.0).to_u64() % 2 == 0 {
+        let stride = if hero.vx.abs() > 0.3 { hero.x } else { 0.0 }
+        l.drip(mut out, Pose { x: hero.x, y: hero.y, side: hero.side, stride, is_flying: !hero.is_grounded }, HERO)
+    }
+    g.paint_puffs(mut out, l)
+
+    plate(mut out, 14.0, 88.0)
+    for i in 0..3 {
+        out.icon("heart.fill", cast.Area { x: 22.0 + i.to_f64() * 24.0, y: 15.0, width: 22.0, height: 22.0 }, if i < r.hearts { "#FF4D5E" } else { "#FFFFFF44" })
+    }
+    count(mut out, "${r.coins} / ${coins_in(map)}", out.width - 14.0)
+    if r.time < 4.0 { out.text("← → to run, Space to jump, P to pause, M for the board", cast.Spot { x: out.width / 2.0, y: 82.0 }, 13.0, .Center, if r.level == 0 { "#17405A" } else { "#FFFFFFCC" }) }
+}
+
+priv fn same_ground(a: u8, b: u8) -> bool { a == b || (a == 'w' && b == 'b') || (a == 'b' && b == 'w') }
+
+/// What is far away moves less than the camera at `x`.
+priv fn paint_far(mut out: cast.Canvas, l: Lens, level: u64, x: f64, color: str, wide: f64) {
+    let gap = 6.0
+    let shift = x * 0.3 % gap
+    let skipped = std.f64.floor(x * 0.3 / gap)
+    for i in 0..(wide / gap).to_u64() + 3 {
+        let at = i.to_f64() * gap - shift
+        // So that they do not all look the same.
+        let odd = (skipped + i.to_f64()) % 3.0
+        if level == 0 {
+            l.oval(mut out, at, 10.4, 7.5, 5.0 + odd * 1.5, color)
+            for k in [0.0f64, 0.8, 1.5] { l.oval(mut out, at + 2.0 + k, 2.2 + odd * 0.8 - (k - 0.8).abs() * -0.2, 1.4, 0.9, "#FFFFFFCC") }
+        } else if level == 2 {
+            for k in [0.0f64, 1.1, 2.1] {
+                let high = 2.2 + odd * 0.7 + (k - 1.1).abs() * -0.9
+                out.polygon([l.spot(at + k, 10.0), l.spot(at + k + 0.2, 10.0 - high), l.spot(at + k + 0.6, 9.6 - high), l.spot(at + k + 0.9, 10.0)], color)
+            }
+        } else {
+            l.rect(mut out, at, 3.0 + odd * 0.4, 1.6, 3.2, 0.8, color)
+            l.rect(mut out, at + 0.2, 3.3 + odd * 0.4, 1.2, 2.6, 0.6, "#FF6A1A33")
+        }
+    }
+}
+
+// Coins from the sky
+
+priv fn Game.paint_rain(g: Game, mut out: cast.Canvas, l: Lens) {
+    let r = g.rain
+    let wide = out.width / l.size
+    fill(mut out, "#3B3F8C")
+    l.oval(mut out, wide * 0.82, 2.6, 2.4, 2.4, "#FFF1C9")
+    for i in 0..18 {
+        let x = (i * 37 % 19).to_f64() / 19.0 * wide
+        l.oval(mut out, x, 0.8 + (i * 23 % 13).to_f64() * 0.5, 0.09, 0.09, "#FFFFFFAA")
+    }
+    for i in 0..5 { l.oval(mut out, i.to_f64() * wide / 4.0, 10.6, 6.5, 3.4 + (i % 2).to_f64() * 1.6, "#2F3376") }
+    l.rect(mut out, 0.0, 10.0, wide, 2.0, 0.0, "#54408F")
+    l.rect(mut out, 0.0, 10.0, wide, 0.24, 0.0, "#F5A623")
+    for f in r.falling {
+        match f.what {
+            .Coin => l.coin(mut out, f.x, f.y, r.time)
+            .Gem => out.polygon([l.spot(f.x, f.y - 0.42), l.spot(f.x + 0.38, f.y), l.spot(f.x, f.y + 0.42), l.spot(f.x - 0.38, f.y)], "#5CF2D6")
+            .Bomb => {
+                out.line([l.spot(f.x + 0.18, f.y - 0.25), l.spot(f.x + 0.36, f.y - 0.5)], 3.0, "#D8C8A8")
+                l.oval(mut out, f.x + 0.38, f.y - 0.54, 0.24, 0.24, if (r.time * 10.0).to_u64() % 2 == 0 { "#FFE066" } else { "#FF6A1A" })
+                l.oval(mut out, f.x, f.y, 0.72, 0.72, "#14141F")
+                l.oval(mut out, f.x - 0.13, f.y - 0.13, 0.18, 0.18, "#FFFFFF55")
+            }
+        }
+    }
+    let hero = r.hero
+    let stride = if hero.vx.abs() > 0.3 { hero.x } else { 0.0 }
+    l.drip(mut out, Pose { x: hero.x, y: hero.y, side: hero.side, size: 1.15, stride, is_flying: !hero.is_grounded }, HERO)
+    if r.dizzy > 0.0 {
+        for i in 0..3 {
+            let turn = r.time * 7.0 + i.to_f64() * 2.1
+            out.icon("star.fill", l.area(hero.x + std.f64.cos(turn) * 0.6 - 0.2, hero.y - 1.55 + std.f64.sin(turn) * 0.15, 0.4, 0.4), "#FFCB2E")
+        }
+    }
+    g.paint_puffs(mut out, l)
+    paint_clock(mut out, RAIN - r.time, RAIN)
+    count(mut out, "${r.points}", out.width - 14.0)
+    if r.time < 4.0 { out.text("8 coins for a star, 16 for two, 26 for all three", cast.Spot { x: out.width / 2.0, y: 82.0 }, 13.0, .Center, "#FFFFFFCC") }
+}
+
+/// A bar that gets shorter.
+priv fn paint_clock(mut out: cast.Canvas, left: f64, all: f64) {
+    let area = cast.Area { x: out.width / 2.0 - 110.0, y: 20.0, width: 220.0, height: 12.0 }
+    out.rect(area, 6.0, "#00000066")
+    out.rect(cast.Area { width: std.num.max(area.width * left / all, 12.0), ..area }, 6.0, if left < 6.0 { "#FF4D5E" } else { "#FFD54A" })
+}
+
+// On the ice
+
+priv fn Game.paint_ice(g: Game, mut out: cast.Canvas, l: Lens) {
+    let i = g.ice
+    fill(mut out, "#123A5E")
+    let wide = out.width / l.size
+    for k in 0..9 {
+        let x = (k * 7 % 19).to_f64() + std.f64.sin(g.time * 0.8 + k.to_f64()) * 0.4
+        out.line([l.spot(x, 1.6 + k.to_f64() * 1.15), l.spot(x + 1.2, 1.6 + k.to_f64() * 1.15)], 3.0, "#FFFFFF22")
+    }
+    let x = wide / 2.0
+    let radius = i.radius()
+    let deep = radius * 2.0 * FLAT
+    l.oval(mut out, x, MIDDLE + 0.55, radius * 2.0, deep, "#5FA9D6")
+    l.oval(mut out, x, MIDDLE, radius * 2.0, deep, "#DDF4FF")
+    l.oval(mut out, x, MIDDLE, radius * 1.5, deep * 0.75, "#C9ECFD")
+    out.line([l.spot(x - radius * 0.4, MIDDLE - 0.8), l.spot(x - radius * 0.1, MIDDLE - 1.2)], 4.0, "#FFFFFF")
+
+    // Who is further back is painted first.
+    let order: Vec<u64> = [n for n in 0..i.skaters.len()]
+    order.sort_by { a, b => if i.skaters[a].y < i.skaters[b].y { .Less } else { .Greater } }
+    for n in order {
+        let s = i.skaters[n]
+        let y = MIDDLE + s.y * FLAT + 0.3
+        if s.out > 1.0 { continue }
+        if s.out == 0.0 { l.oval(mut out, x + s.x, y, 1.1, 0.4, "#2B6A9444") }
+        let color: str = if n == 0 { HERO } else if n == 1 { "#F2A71B" } else if n == 2 { "#35A853" } else { "#7A4FD0" }
+        let size = 1.35 * (1.0 - s.out * 0.7)
+        l.drip(mut out, Pose { x: x + s.x, y: y + s.out * s.out * 5.0, size, side: s.side, stride: (s.x + s.y) * 0.8, is_flying: s.out > 0.0 }, color)
+    }
+    for p in g.puffs {
+        let size = 0.22 * (1.0 - p.age / PUFF)
+        l.oval(mut out, x + p.x, MIDDLE + p.y * FLAT - 0.4, size, size, "#FFFFFF")
+    }
+    let text: str = if i.over > 0.0 { if i.has_won() { "Last one standing!" } else { "Splash!" } } else if i.time < 3.5 { "Arrow keys to slide. Push them off!" } else { "" }
+    if !text.is_empty() { out.text(text, cast.Spot { x: out.width / 2.0, y: 18.0 }, 22.0, .Center, "#FFFFFF") }
+}
+
+priv const MIDDLE: f64 = 6.4
+/// How flat the round ice looks, because one sees it from the side.
+priv const FLAT: f64 = 0.72
+
+// The end of a level
+
+priv fn Game.paint_result(g: Game, mut out: cast.Canvas, l: Lens) {
+    let is_won = g.won > 0
+    fill(mut out, if is_won { level(g.at).color } else { "#3A3F4B" })
+    let middle = out.width / 2.0
+    for i in 0..12 {
+        // Rays that turn slowly.
+        let from = i.to_f64() * std.f64.TAU / 12.0 + g.time * 0.15
+        let to = from + std.f64.TAU / 24.0
+        let y = out.height * 0.45
+        out.polygon([
+            cast.Spot { x: middle, y },
+            cast.Spot { x: middle + std.f64.cos(from) * 600.0, y: y + std.f64.sin(from) * 600.0 },
+            cast.Spot { x: middle + std.f64.cos(to) * 600.0, y: y + std.f64.sin(to) * 600.0 },
+        ], "#FFFFFF1A")
+    }
+    out.text(if is_won { "${level(g.at).name} cleared!" } else { "So close!" }, cast.Spot { x: middle, y: 44.0 }, 38.0, .Center, "#FFFFFF")
+    for i in 0..3 {
+        // One after the other, each a little too large at first.
+        let age = g.time - 0.3 - i.to_f64() * 0.35
+        let is_full = i < g.won && age > 0.0
+        let size = if is_full { 84.0 + std.num.max(0.25 - age, 0.0) * 160.0 } else { 84.0 }
+        let area = cast.Area { x: middle + (i.to_f64() - 1.0) * 100.0 - size / 2.0, y: 160.0 - size / 2.0, width: size, height: size }
+        out.icon("star.fill", area, if is_full { "#FFCB2E" } else { "#00000033" })
+    }
+    let hop = if is_won { std.f64.sin(g.time * 6.0).abs() * 0.9 } else { 0.0 }
+    l.drip(mut out, Pose { x: middle / l.size, y: 9.3 - hop, size: 2.6, is_flying: hop > 0.1 }, HERO)
+    let text: str = if !is_won { "↩ to try again, M for the board" } else if g.at + 1 == LEVELS { "That was the last one. ↩ for the board" } else { "↩ to go on" }
+    out.text(text, cast.Spot { x: middle, y: out.height - 58.0 }, 16.0, .Center, "#FFFFFFDD")
+}

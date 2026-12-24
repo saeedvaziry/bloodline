@@ -34,7 +34,7 @@ priv const BAR_WIDTH: f64 = 96.0
 priv const BAR_HEIGHT: f64 = 6.0
 priv const CAP: f64 = 20.0
 /// Of the line under the rows that says what the keys do.
-priv const FOOT: f64 = 38.0
+pub const FOOT: f64 = 38.0
 /// How wide the list is when there is a preview next to it.
 priv const LIST_WIDTH: f64 = 280.0
 /// How long the line next to the list takes to appear.
@@ -109,6 +109,11 @@ pub fn Panel.show(p: Panel) needs { Cocoa, cast.Mac } {
     if p.is_visible() { return }
     if p.glass is .Some(glass) { tint_glass(glass) }
     Cocoa.show(p.window, .None)
+    p.focus()
+}
+
+/// Has keys go to the search field.
+priv fn Panel.focus(p: Panel) needs { Cocoa, cast.Mac } {
     let _ = Cocoa.focus(p.window, p.field)
     p.color_editor()
     p.put_cursor_last()
@@ -124,13 +129,24 @@ pub fn Panel.hide(p: Panel) needs { Cocoa } { Cocoa.order_out(p.window, .None) }
 /// The gray text in the empty search field.
 pub fn Panel.set_placeholder(p: Panel, text: str) needs { Cocoa, cast.Mac } { Cocoa.set_placeholder(p.field, cast.ns(text)) }
 
+/// What is in the panel besides the search field and the rows. A canvas takes the place of both, and has a foot too.
+@derive(Copy, Eq)
+pub enum Extra { Nothing, Foot, Canvas }
+
 /// Fits the window to the list. The search field stays where it is.
-pub fn Panel.layout(p: Panel, l: List, has_foot: bool, menu: Option<Menu>) needs { Cocoa, cast.Mac } {
+pub fn Panel.layout(p: Panel, l: List, extra: Extra, menu: Option<Menu>) needs { Cocoa, cast.Mac } {
+    let has_canvas = extra == .Canvas
     let area = active_area()
     // A preview needs the room, also next to a short list.
     let lines = if l.has_pane { p.theme.rows } else { l.on_screen(p.visible(l)) }
-    let list_height = if lines == 0 { 0.0 } else { lines.to_f64() * p.line_height(l) + PAD }
-    if has_foot { list_height += FOOT }
+    let list_height = if has_canvas {
+        p.full_height() + PAD
+    } else if lines == 0 {
+        0.0
+    } else {
+        lines.to_f64() * p.line_height(l) + PAD
+    }
+    if extra != .Nothing { list_height += FOOT }
     if menu is .Some(m) { list_height = std.num.max(list_height, m.reach() - INPUT_HEIGHT) }
     let height = INPUT_HEIGHT + list_height
     let width = std.num.min(p.theme.width, area.width)
@@ -145,7 +161,12 @@ pub fn Panel.layout(p: Panel, l: List, has_foot: bool, menu: Option<Menu>) needs
     }
     Cocoa.set_hidden(p.menu, menu.is_none())
     Cocoa.set_frame(p.field, move Rect { x: 20.0, y: (INPUT_HEIGHT - field_height) / 2.0, width: width - 40.0 - button, height: field_height })
-    Cocoa.set_frame(p.list, move Rect { x: 0.0, y: INPUT_HEIGHT, width, height: list_height })
+    let list_top = if has_canvas { 0.0 } else { INPUT_HEIGHT }
+    Cocoa.set_frame(p.list, move Rect { x: 0.0, y: list_top, width, height: height - list_top })
+    if Cocoa.is_hidden(p.field) != has_canvas {
+        Cocoa.set_hidden(p.field, has_canvas)
+        if !has_canvas { p.focus() } // A hidden field loses the keyboard.
+    }
     Cocoa.redraw(p.frame, true)
     Cocoa.redraw(p.list, true)
 }
@@ -182,6 +203,14 @@ pub fn Panel.load_pictures(mut p: Panel, l: List, preview: cast.Preview) -> bool
     }
     true
 }
+
+/// Loads a picture for `large_picture`, if it is not there yet.
+pub fn Panel.load_large(mut p: Panel, path: str) needs { Cocoa, cast.Mac } {
+    let key = picture_key(path, LARGE)
+    if !p.pictures.contains(key) { p.pictures.insert(key, load_picture(path, LARGE)) }
+}
+
+pub fn Panel.large_picture(p: Panel, path: str) -> Option<cast.Id> { p.pictures.lookup(picture_key(path, LARGE)) ?? .None }
 
 pub fn Panel.forget_pictures(mut p: Panel) needs { cast.Mac } {
     for key in p.pictures.keys() {
@@ -290,7 +319,7 @@ priv fn wrapped(size: f64, color: cast.Id) -> cast.Id needs { Cocoa, cast.Mac } 
     all
 }
 
-priv fn Panel.draw_foot(p: Panel, foot: Foot) needs { Cocoa, cast.Mac } {
+pub fn Panel.draw_foot(p: Panel, foot: Foot) needs { Cocoa, cast.Mac } {
     let all = Cocoa.bounds(p.list)
     let top = all.height - FOOT
     let strong = Cocoa.label_color(Cocoa.ns_color())
@@ -491,7 +520,7 @@ priv fn fill_down(path: cast.Id, top: cast.Id, bottom: cast.Id) needs { Cocoa, c
 priv fn Panel.accent(p: Panel) -> cast.Id needs { Cocoa } {
     let colors = Cocoa.ns_color()
     let custom = try parse_color(p.theme.accent)
-    if custom is .Ok(c) { Cocoa.rgb(colors, c.red, c.green, c.blue, 1.0) } else { Cocoa.accent(colors) }
+    if custom is .Ok(c) { Cocoa.rgb(colors, c.red, c.green, c.blue, c.alpha) } else { Cocoa.accent(colors) }
 }
 
 /// Font, color and one line that ends in "…" if it is too long.

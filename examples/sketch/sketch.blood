@@ -1,0 +1,62 @@
+namespace sketch
+
+/// A page to draw on with the mouse. Shows how to use a canvas that stands still: it is only drawn again after an input.
+layer Sketch: cast.Plugin {
+    fn info() -> cast.Info {
+        cast.Info { name: "Sketch", commands: [cast.Item { id: "open", title: "Sketch", subtitle: "Draw with the mouse", icon: "scribble" }] }
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) { out.canvas = "page" }
+
+    fn draw(mut me: cast.Memory, id: str, mut out: cast.Canvas) {
+        let page = me.kept<Page>(PAGE) ?? Page {}
+        for s in page.strokes { out.line(s.spots.clone(), 4.0, COLORS[s.color]) }
+        for i in 0..COLORS.len() {
+            let area = swatch(i)
+            if i == page.color { out.oval(cast.Area { x: area.x - 3.0, y: area.y - 3.0, width: area.width + 6.0, height: area.height + 6.0 }, "") }
+            out.oval(area, COLORS[i])
+        }
+        if page.strokes.is_empty() {
+            out.text("Draw something. Delete takes the last line back.", cast.Spot { x: out.width / 2.0, y: out.height / 2.0 }, 15.0, .Center, "")
+        }
+    }
+
+    fn input(mut me: cast.Memory, id: str, event: cast.Input, mut out: cast.Reply) {
+        let page = me.kept<Page>(PAGE) ?? Page {}
+        match event {
+            .MouseDown(at) => {
+                for i in 0..COLORS.len() {
+                    if !swatch(i).has(at) { continue }
+                    page.color = i
+                    me.keep(PAGE, page)
+                    return
+                }
+                page.strokes.push(Stroke { color: page.color, spots: [at, at] }) // Twice, so that a click is a dot.
+                page.is_drawing = true
+            }
+            .MouseDrag(at) => { if page.is_drawing { page.strokes[page.strokes.len() - 1].spots.push(at) } }
+            .MouseUp(_) => page.is_drawing = false
+            .KeyDown(key) => { if key == "delete" && !page.is_drawing { page.strokes.truncate(page.strokes.len() - std.num.min(page.strokes.len(), 1)) } }
+            .KeyUp(_) => {}
+        }
+        me.keep(PAGE, page)
+    }
+}
+
+/// The page, until the plugin is reloaded.
+@derive(bind.Pack)
+pub struct Page { strokes: Vec<Stroke> = [], color: u64 = 0, is_drawing: bool = false }
+
+@derive(bind.Pack)
+pub struct Stroke { color: u64, spots: Vec<cast.Spot> }
+
+priv const PAGE: str = "page"
+priv const COLORS: [str; 4] = ["#E5484D", "#F5A623", "#30A46C", "#3E8EED"]
+
+/// Where to click for a color.
+pub fn swatch(at: u64) -> cast.Area { cast.Area { x: 18.0 + at.to_f64() * 32.0, y: 16.0, width: 20.0, height: 20.0 } }
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { Sketch } { cast.serve(state, op, input, mut out) }
+}

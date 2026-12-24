@@ -15,7 +15,7 @@ pub fn Panel.visible(p: Panel, l: List) -> u64 {
 }
 
 /// Of all rows of a full panel.
-priv fn Panel.full_height(p: Panel) -> f64 { p.theme.rows.to_f64() * p.theme.row_height }
+pub fn Panel.full_height(p: Panel) -> f64 { p.theme.rows.to_f64() * p.theme.row_height }
 
 pub fn Panel.line_height(p: Panel, l: List) -> f64 { p.full_height() / p.visible(l).to_f64() }
 

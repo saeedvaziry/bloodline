@@ -1,0 +1,70 @@
+namespace cast
+
+@derive(bind.Pack)
+priv struct Dot { at: Spot, presses: Vec<str> = [] }
+
+/// A dot that goes where the mouse was, and remembers keys.
+layer Dots: Plugin {
+    fn info() -> Info { Info { name: "Dots" } }
+    fn run(mut me: Memory, id: str, mut out: Reply) { out.canvas = id.clone() }
+    fn draw(mut me: Memory, id: str, mut out: Canvas) {
+        let dot = me.kept<Dot>("dot") ?? Dot { at: Spot { x: out.width, y: out.passed } }
+        out.oval(Area { x: dot.at.x, y: dot.at.y, width: 4.0, height: 4.0 }, "#FF0000")
+        for key in dot.presses { out.text("$id $key", dot.at, 12.0, .Center, "") }
+        out.moves = !dot.presses.is_empty()
+    }
+    fn input(mut me: Memory, id: str, event: Input, mut out: Reply) {
+        let dot = me.kept<Dot>("dot") ?? Dot { at: Spot { x: 0.0, y: 0.0 } }
+        match event {
+            .KeyDown(key) => dot.presses.push(key.clone())
+            .MouseDown(at) => dot.at = at
+            _ => out.then = .Hide
+        }
+        me.keep("dot", dot)
+    }
+}
+
+priv fn drawn(state: u64) -> Canvas needs { Plugin } {
+    asked<Canvas>(state, DRAW, packed(Frame { id: "c", on: Canvas { width: 300.0, height: 200.0, passed: 0.5 } })) ?? Canvas {}
+}
+
+priv fn happened(state: u64, event: Input) -> Reply needs { Plugin } {
+    asked<Reply>(state, INPUT, packed(Happening { id: "c", event: event.clone() })) ?? Reply {}
+}
+
+test "a canvas gets its size and the time, and the shapes come back in order" {
+    provide { Dots } {
+        let state = started(Known {})
+        assert (asked<Reply>(state, RUN, "c") ?? Reply {}).canvas == "c"
+        let first = drawn(state)
+        assert first.shapes.len() == 1 && !first.moves && first.width == 300.0
+        let .Oval { area, color } = first.shapes[0] else { assert false; return }
+        assert area.x == 300.0 && area.y == 0.5 && color == "#FF0000"
+    }
+}
+
+test "keys and the mouse get to the plugin, and the canvas stays unless it says otherwise" {
+    provide { Dots } {
+        let state = started(Known {})
+        assert happened(state, .KeyDown("space")).then == .Stay
+        let _ = happened(state, .MouseDown(Spot { x: 7.0, y: 8.0 }))
+        let after = drawn(state)
+        assert after.moves && after.shapes.len() == 2
+        let .Text { text, at, align, .. } = after.shapes[1] else { assert false; return }
+        assert text == "c space" && at == (Spot { x: 7.0, y: 8.0 }) && align == .Center
+        assert happened(state, .KeyUp("space")).then == .Hide
+    }
+}
+
+test "a value is kept by name" {
+    let me = Memory {}
+    me.keep("dot", Dot { at: Spot { x: 1.0, y: 2.0 }, presses: ["a"] })
+    let .Some(dot) = me.kept<Dot>("dot") else { assert false; return }
+    assert dot.at.y == 2.0 && dot.presses[0] == "a"
+    assert me.kept<Dot>("other").is_none()
+}
+
+test "an area has its top left, but not its bottom right" {
+    let area = Area { x: 1.0, y: 1.0, width: 2.0, height: 2.0 }
+    assert area.has(Spot { x: 1.0, y: 1.0 }) && !area.has(Spot { x: 3.0, y: 2.0 }) && !area.has(Spot { x: 0.5, y: 2.0 })
+}
