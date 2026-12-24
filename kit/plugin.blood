@@ -176,6 +176,10 @@ pub struct Reply {
     /// From `run`, `act` and `tick`: closes the panel and types this where the cursor is in the app in front. The clipboard
     /// stays as it is. For short texts, such as an emoji. If the user has not allowed it yet, it is copied instead.
     insert: str = ""
+    /// From `run`, `act` and `tick`: closes the panel and pastes what is on the clipboard into the app in front, as `⌘V` does.
+    /// Put it there first, with `cast.copy`, `cast.copy_image` or `cast.copy_file`. It also stays there. If the user has not
+    /// allowed it yet, the app says that it is only copied, so no `toast` is needed.
+    paste: bool = false
     /// Gets these from the web without waiting, and calls `fetched` for each. From `search`, once the typing stops, and
     /// only those of the last `search` count. One with an `id` that is already on its way is not asked for again.
     fetch: Vec<Fetch> = []
@@ -221,7 +225,7 @@ pub struct Theme {
 }
 
 /// Changes when plugins must be compiled again.
-pub const ABI: u32 = 11
+pub const ABI: u32 = 12
 
 /// The calls that go through `serve`.
 pub const VERSION: u32 = 0

@@ -42,8 +42,9 @@ pub struct App {
     /// Which item of the open dropdown Enter would pick. `.None` while it is closed.
     marked: Option<u64> = .None
     scrolled: f64 = 0.0
-    /// What to type into the app in front, and when.
+    /// What to type into the app in front, whether to paste there, and when.
     unsent: str = ""
+    has_to_paste: bool = false
     send_at: u64 = 0
     /// The user was asked to allow typing. Once is enough.
     has_asked_to_type: bool = false
@@ -274,6 +275,8 @@ priv fn App.tick(mut a: App) needs { Everything } {
     if a.send_at != 0 && now >= a.send_at {
         a.send_at = 0
         type_text(std.mem.take(mut a.unsent))
+        if a.has_to_paste { press_paste() }
+        a.has_to_paste = false
     }
     if a.fetch_at != 0 && now >= a.fetch_at {
         a.fetch_at = 0
@@ -672,6 +675,8 @@ priv fn App.follow(mut a: App, plugin: str, reply: cast.Reply) needs { Everythin
     for f in reply.fetch { a.fetch(plugin, f) }
     if !reply.insert.is_empty() {
         a.insert(reply.insert)
+    } else if reply.paste {
+        a.paste()
     } else if reply.query is .Some(query) {
         a.show_search(query)
         a.panel.show()
@@ -700,18 +705,31 @@ priv fn App.follow(mut a: App, plugin: str, reply: cast.Reply) needs { Everythin
 
 /// Closes the panel and types `text` into the app in front, or copies it if macOS does not let us type.
 priv fn App.insert(mut a: App, text: str) needs { Everything } {
+    if a.reach_front() {
+        a.unsent.push(text)
+    } else {
+        cast.copy(text)
+        a.say("Copied. To have it typed for you, allow Bloodline under Accessibility")
+    }
+}
+
+/// Closes the panel and pastes what is on the clipboard into the app in front, if macOS lets us.
+priv fn App.paste(mut a: App) needs { Everything } {
+    if a.reach_front() { a.has_to_paste = true } else { a.say("Copied. To have it pasted for you, allow Bloodline under Accessibility") }
+}
+
+/// Closes the panel, and has `tick` send keys to the app in front in a moment. False if macOS does not allow that.
+priv fn App.reach_front(mut a: App) -> bool needs { Everything } {
     a.hide()
     if !may_type(!a.has_asked_to_type) {
         a.has_asked_to_type = true
-        cast.copy(text)
-        a.say("Copied. To have it typed for you, allow Bloodline under Accessibility")
-        return
+        return false
     }
     // The other app needs a moment to get the keyboard back.
     let wait: f64 = if give_back_focus() { 0.3 } else { 0.1 }
-    a.unsent.push(text)
     a.send_at = std.sys.Clock.now() + (wait * 1_000_000_000.0).to_u64()
     a.wake(wait)
+    true
 }
 
 /// Starts every plugin over, and compiles the broken ones again.

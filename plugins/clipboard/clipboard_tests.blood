@@ -53,3 +53,12 @@ test "an item is deleted with its picture, but a pinned one has no such action" 
         assert none.is_empty()
     }
 }
+
+test "a picture that is gone is not pasted" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Clipboard } {
+        let me = cast.Memory { pins: .Some([]) }
+        let out = cast.Reply {}
+        cast.Plugin.run(mut me, "${folder()}/gone.png", mut out)
+        assert !out.paste && out.toast == "This picture is gone"
+    }
+}

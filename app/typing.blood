@@ -34,6 +34,34 @@ pub fn key_events(text: str) -> Vec<cast.Id> needs { Cocoa, cast.Mac } {
     events
 }
 
+/// Presses `⌘V` in the app that has the keyboard.
+pub fn press_paste() needs { Cocoa, cast.Mac } {
+    for event in paste_events() { Cocoa.post_event(1, event) }
+}
+
+pub fn paste_events() -> Vec<cast.Id> needs { Cocoa, cast.Mac } {
+    let key = paste_key()
+    let events: Vec<cast.Id> = []
+    for down in [true, false] { if with_cmd(key, down) is .Some(event) { events.push(event) } }
+    events
+}
+
+/// The key that makes a "v" while cmd is held. It is not in the same place in every keyboard layout.
+priv fn paste_key() -> u16 needs { Cocoa, cast.Mac } {
+    for key in 0..SPACE {
+        let event = Cocoa.event_from(Cocoa.ns_event(), with_cmd(key.to_u16(), true) ?? continue) ?? continue
+        let text = Cocoa.typed(event) ?? continue
+        if cast.text_of(text) == "v" { return key.to_u16() }
+    }
+    9 // Where it is on a US keyboard.
+}
+
+priv fn with_cmd(key: u16, down: bool) -> Option<cast.Id> needs { Cocoa, cast.Mac } {
+    let event = cast.Mac.autorelease(Cocoa.key_event(0, key, down) ?? return .None)
+    Cocoa.set_event_flags(event, 0x100000) // Only cmd, whatever is held now.
+    .Some(event)
+}
+
 /// One event takes no more than this.
 priv const MOST: u64 = 20
 

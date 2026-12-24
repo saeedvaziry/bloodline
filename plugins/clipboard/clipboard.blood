@@ -1,7 +1,7 @@
 namespace clipboard
 
-/// Keeps the texts and pictures you copied, for as many days as the user wants. Enter copies one again. `history.blood` has
-/// what is on disk.
+/// Keeps the texts and pictures you copied, for as many days as the user wants. Enter pastes one into the app in front.
+/// `history.blood` has what is on disk.
 layer Clipboard: cast.Plugin needs { cast.Mac, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     fn info() -> cast.Info {
         cast.Info {
@@ -77,11 +77,11 @@ layer Clipboard: cast.Plugin needs { cast.Mac, std.sys.Fs, std.sys.Env, std.sys.
             return
         }
         if is_picture(id) {
-            out.toast = if cast.copy_image(id) { "Copied" } else { "This picture is gone" }
+            if cast.copy_image(id) { out.paste = true } else { out.toast = "This picture is gone" }
             return
         }
         cast.copy(id)
-        out.toast = "Copied"
+        out.paste = true
     }
 
     /// A pinned item stays, because the core would still show it.

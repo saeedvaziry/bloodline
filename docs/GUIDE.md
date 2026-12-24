@@ -48,7 +48,7 @@ shortcut or alias, so take care when you share it. After changing that by hand, 
 |---|---|
 | `apps` | Finds and opens apps |
 | `calc` | `12*(3+4)/5`, `200 * 15%`, `2^10`. Enter copies the result |
-| `clipboard` | The texts and images you copied in the last 7 days, with a preview. Skips what password managers copy. `cb foo` searches it, `cb image` lists the images |
+| `clipboard` | The texts and images you copied in the last 7 days, with a preview. Enter pastes one into the app you were in, and leaves it on the clipboard. Skips what password managers copy. `cb foo` searches it, `cb image` lists the images |
 | `emoji` | `em party` finds 🎉. Enter types it into the app you were in |
 | `gif` | `gif happy cat` searches GIPHY or KLIPY. Enter copies the GIF, ready to paste into a chat. WhatsApp Web makes a still picture of GIF files: for that, use `⌘K` > Copy for WhatsApp Web, or set "Enter Copies" |
 | `system` | Lock, sleep, dark mode, empty the Trash, restart, shut down, log out |
@@ -61,8 +61,8 @@ shortcut or alias, so take care when you share it. After changing that by hand, 
 `~/Library/Application Support/Bloodline/clipboard`. Only you can read it, but it is not encrypted. "Until Bloodline Quits" keeps texts off
 the disk.
 
-To type into other apps, Bloodline needs a permission. The first emoji you pick asks for it: turn on Bloodline in System Settings >
-Privacy & Security > Accessibility. Without it, the emoji is copied.
+To type and paste into other apps, Bloodline needs a permission. The first emoji or clipboard item you pick asks for it: turn on
+Bloodline in System Settings > Privacy & Security > Accessibility. Without it, what you pick is only copied.
 
 GIPHY and KLIPY each want a key of your own, which is free. `gif ` shows the two steps: get a key on their site and copy it, then
 pick "Use the key on the clipboard". The keys are in `~/Library/Application Support/Bloodline/gif/keys.json`, which only you can read.

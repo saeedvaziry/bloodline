@@ -152,6 +152,9 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 - `out.insert = "…"` closes the panel and types the text into the app in front, where the cursor is. The clipboard stays as it is. Keep it
   short, such as an emoji or an address. The user has to allow it once under Accessibility, and until then the app copies the text and says
   so. Do not type with `cast.shell` and `osascript`.
+- `out.paste = true` closes the panel and pastes what is on the clipboard into the app in front. Put it there first with `cast.copy`,
+  `cast.copy_image` or `cast.copy_file`. Use it for pictures, files and long texts. It needs the same permission, and without it the app
+  says that it is only copied, so set no `out.toast` for that.
 - `out.toast` is a short message. It works with all of these.
 
 **After `tick`**
@@ -184,7 +187,7 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 | [`todo.blood`](examples/todo.blood) | Data in a JSON file, and an action |
 | [`define.blood`](examples/define.blood) | A web request with a loader, and reading JSON |
 | [`timer.blood`](examples/timer.blood) | `tick`, time, rows that change while the panel is open, and an icon that pulses at the right |
-| [`clipboard.blood`](examples/clipboard.blood) | A keyword, a hotkey, previews, pins, pictures and watching something in the background |
+| [`clipboard.blood`](examples/clipboard.blood) | A keyword, a hotkey, previews, pins, pictures, pasting into the app in front and watching something in the background |
 | [`history.blood`](examples/history.blood) | The other half of it: a setting, and keeping a list on disk for some days |
 | [`emoji.blood`](examples/emoji.blood) | A long fixed list with a search of its own, in a grid, a dropdown, and typing into the app in front. The list is in `names.blood`: 90 KB, do not read all of it |
 | [`gif.blood`](examples/gif.blood) | A grid of pictures from the web, a dropdown, a key that the user has to get, and problems with a request |

@@ -20,3 +20,17 @@ test "a key press carries the text and no modifiers" {
         assert cast.text_of(text) == "👩🏻‍❤️‍💋‍👨🏻"
     }
 }
+
+test "pasting presses the V of the user's keyboard with cmd alone" {
+    provide { Cocoa, cast.Mac } {
+        let events = paste_events()
+        assert events.len() == 2
+        let .Some(event) = Cocoa.event_from(Cocoa.ns_event(), events[0]) else { assert false }
+        assert Cocoa.kind(event) == 10
+        assert modifiers_of(Cocoa.modifier_flags(event)) == CMD
+        let .Some(text) = Cocoa.typed(event) else { assert false }
+        assert cast.text_of(text) == "v"
+        let .Some(up) = Cocoa.event_from(Cocoa.ns_event(), events[1]) else { assert false }
+        assert Cocoa.kind(up) == 11 && Cocoa.key_code(up) == Cocoa.key_code(event)
+    }
+}

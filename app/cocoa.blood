@@ -232,6 +232,8 @@ pub extern service Cocoa {
     @objc("keyCode") fn key_code(event: cast.Id) -> u16;
     @objc("modifierFlags") fn modifier_flags(event: cast.Id) -> u64;
     @objc("charactersIgnoringModifiers") fn characters(event: cast.Id) -> Option<cast.Id>;
+    /// With what the modifiers change about them.
+    @objc("characters") fn typed(event: cast.Id) -> Option<cast.Id>;
     @objc("eventWithCGEvent:") fn event_from(cls: cast.Id, event: cast.Id) -> Option<cast.Id>;
     fn key_event(source: u64, key: u16, down: bool) -> Option<cast.Id> = "CGEventCreateKeyboardEvent";
     fn set_event_flags(event: cast.Id, flags: u64) = "CGEventSetFlags";
