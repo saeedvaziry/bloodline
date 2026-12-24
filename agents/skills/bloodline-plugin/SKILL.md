@@ -96,6 +96,10 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
   `title.lower().contains(…)`, set `score` yourself and `push`.
 - Add at most about 100 rows. Every one is copied on each keystroke.
 - `progress: .Some(0.4)` draws a bar at the right of the row, 40% full. See "Work in steps" below.
+- `motion` animates the icon. `.Loader` shows a turning wheel in its place, `.Spin` turns the icon, such as `arrow.triangle.2.circlepath`, and
+  `.Pulse` fades it out and in. See "A loader" below.
+- `accessory: .Some(cast.Accessory { motion: .Loader })` shows a loader at the right of the row, and
+  `cast.Accessory { icon: "hourglass", motion: .Pulse }` another small symbol or emoji, which may also stand still.
 - `icon` is an SF Symbol name, an emoji, the full path of a file or the `https://` address of a picture. A picture file is shown small, of
   others the icon. A symbol that does not exist shows nothing. The app loads pictures from the web when their row is on the screen, and
   GIFs move. Use small ones, about 200 pixels wide.
@@ -178,15 +182,15 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 | [`system.blood`](examples/system.blood) | A list of commands, and a second Enter before something that cannot be undone |
 | [`web.blood`](examples/web.blood) | Opening links, and answers that depend on the query |
 | [`todo.blood`](examples/todo.blood) | Data in a JSON file, and an action |
-| [`define.blood`](examples/define.blood) | A web request, and reading JSON |
-| [`timer.blood`](examples/timer.blood) | `tick`, time, and rows that change while the panel is open |
+| [`define.blood`](examples/define.blood) | A web request with a loader, and reading JSON |
+| [`timer.blood`](examples/timer.blood) | `tick`, time, rows that change while the panel is open, and an icon that pulses at the right |
 | [`clipboard.blood`](examples/clipboard.blood) | A keyword, a hotkey, previews, pins, pictures and watching something in the background |
 | [`history.blood`](examples/history.blood) | The other half of it: a setting, and keeping a list on disk for some days |
 | [`emoji.blood`](examples/emoji.blood) | A long fixed list with a search of its own, in a grid, a dropdown, and typing into the app in front. The list is in `names.blood`: 90 KB, do not read all of it |
 | [`gif.blood`](examples/gif.blood) | A grid of pictures from the web, a dropdown, a key that the user has to get, and problems with a request |
 | [`apps.blood`](examples/apps.blood) | Listing files, with their icons |
 | [`look.blood`](examples/look.blood) | The theme |
-| [`manage.blood`](examples/manage.blood) | Writing files, a progress bar, and controlling the app |
+| [`manage.blood`](examples/manage.blood) | Writing files, a progress bar with an icon that spins, and controlling the app |
 
 `*_tests.blood` next to them shows how to test each kind.
 
@@ -272,6 +276,20 @@ fn tick(mut me: cast.Memory, mut out: cast.Reply) {
 
 In `search`, set `progress: .Some(done.to_f64() / 100.0)` on the row, and keep its `id` the same so that it stays selected.
 `manage.blood` installs files this way. For a download, `tick` can compare the size of the file so far with the whole.
+
+**A loader**, for work that takes an unknown time. If you know how far it is, use `progress`:
+
+```blood
+let row = cast.Item { id: "sync", title: "Sync Notes", icon: "note.text" }
+if me.vars.contains("syncing") { row.motion = .Loader } // In place of the icon, which comes back by itself.
+out.items.push(row)
+```
+
+- The app moves it. Do not ask for `out.again` or a short `every` for that.
+- It goes on until `search` gives the row without it. So when the work ends or fails, forget it in `me` and set `out.then = .Search`.
+- Use `.Loader` in place of the icon when the row is about the work, and an `accessory` when the icon should stay.
+- Move only what is going on now, and few rows at once. In a grid there is no `accessory`, and pictures do not spin or pulse.
+- `define.blood` shows one until the answer from the web is here.
 
 **Actions in the `⌘K` menu**, here for the one `id` "roll":
 

@@ -187,6 +187,16 @@ pub extern service Cocoa {
     @objc_class("NSGraphicsContext") fn ns_context() -> cast.Id;
     @objc("saveGraphicsState") fn save_graphics(cls: cast.Id);
     @objc("restoreGraphicsState") fn restore_graphics(cls: cast.Id);
+    @objc("currentContext") fn current_context(cls: cast.Id) -> cast.Id;
+    @objc("CGContext") fn canvas(context: cast.Id) -> cast.Id;
+    fn set_opacity(canvas: cast.Id, alpha: f64) = "CGContextSetAlpha";
+    fn begin_layer(canvas: cast.Id, move area: Rect, options: u64) = "CGContextBeginTransparencyLayerWithRect";
+    fn end_layer(canvas: cast.Id) = "CGContextEndTransparencyLayer";
+    @objc_class("NSAffineTransform") fn ns_transform() -> cast.Id;
+    @objc("transform") fn transform(cls: cast.Id) -> cast.Id;
+    @objc("translateXBy:yBy:") fn move_by(transform: cast.Id, x: f64, y: f64);
+    @objc("rotateByDegrees:") fn rotate(transform: cast.Id, degrees: f64);
+    @objc("concat") fn apply(transform: cast.Id);
     @objc("addClip") fn clip(path: cast.Id);
     @objc("iconForFile:") fn file_icon(workspace: cast.Id, path: cast.Id) -> cast.Id;
     @objc("size") fn image_size(image: cast.Id) -> Size;

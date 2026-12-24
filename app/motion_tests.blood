@@ -1,0 +1,42 @@
+namespace bloodline
+
+test "the darkest spoke of a loader goes around" {
+    assert spoke(0, 0) == 0.9 && spoke(1, 0) < spoke(7, 0) && spoke(1, 0) > 0.0
+    assert spoke(1, 100_000_000) == 0.9
+    assert spoke(0, 800_000_000) == 0.9
+}
+
+test "a pulse starts solid, is faint in the middle, and never gone" {
+    assert pulse(0) == 1.0
+    assert pulse(400_000_000) < 1.0 && pulse(400_000_000) == pulse(1_200_000_000)
+    assert pulse(800_000_000) > 0.29 && pulse(800_000_000) < 0.31
+    assert phase(1_600_000_000) == 0.0
+}
+
+/// When a list with only this item on the screen is drawn again.
+priv fn drawn_again(move item: cast.Item, columns: u64) -> u64 {
+    let still = Row { plugin: "p", item: cast.Item { id: "still", title: "Still" } }
+    next_motion(List { rows: [still, Row { plugin: "p", item }], columns }, 8, 250_000_000)
+}
+
+test "only what moves is drawn again, and a loader no more often than it steps" {
+    assert drawn_again(cast.Item { id: "a", title: "A" }, 0) == 0
+    assert drawn_again(cast.Item { id: "a", title: "A", motion: .Loader }, 0) == 300_000_000
+    assert drawn_again(cast.Item { id: "a", title: "A", motion: .Spin }, 0) == 250_000_001
+    let extra = cast.Item { id: "a", title: "A", accessory: .Some(cast.Accessory { motion: .Loader }) }
+    assert drawn_again(extra.clone(), 0) == 300_000_000
+    assert drawn_again(extra, 4) == 0 // A grid does not show it.
+}
+
+test "what moves off the screen costs nothing" {
+    let rows: Vec<Row> = [Row { plugin: "p", item: cast.Item { id: "$i", title: "$i" } } for i in 0..5]
+    rows[4].item.motion = .Spin
+    let l = List { rows }
+    assert next_motion(l, 3, 1) == 0
+    l.first = 2
+    assert next_motion(l, 3, 1) == 2
+}
+
+test "the earliest time is not never" {
+    assert earliest(0, 5) == 5 && earliest(5, 0) == 5 && earliest(5, 3) == 3 && earliest(0, 0) == 0
+}

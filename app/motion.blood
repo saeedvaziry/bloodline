@@ -1,0 +1,94 @@
+namespace bloodline
+
+/// Of a loader, in nanoseconds: from one spoke to the next.
+priv const STEP: u64 = 100_000_000
+priv const SPOKES: u64 = 8
+/// Once around, and once out and in.
+priv const TURN: u64 = 1_600_000_000
+/// The faintest that `Pulse` gets.
+priv const FAINT: f64 = 0.3
+
+/// When something in the list has to be drawn again because it moves, or 0.
+pub fn next_motion(l: List, visible: u64, now: u64) -> u64 {
+    let next: u64 = 0
+    for i in l.first..l.end(visible, 0) {
+        let item = l.rows[i].item.clone()
+        next = earliest(next, next_step(item.motion, now))
+        if l.columns == 0 && item.accessory is .Some(extra) { next = earliest(next, next_step(extra.motion, now)) }
+    }
+    next
+}
+
+/// 0 is never.
+pub fn earliest(a: u64, b: u64) -> u64 { if a == 0 || (b != 0 && b < a) { b } else { a } }
+
+priv fn next_step(motion: cast.Motion, now: u64) -> u64 {
+    match motion {
+        .Still => 0
+        .Loader => (now / STEP + 1) * STEP
+        .Spin | .Pulse => now + 1 // As soon as the app wants to draw again.
+    }
+}
+
+/// How far a motion that takes `TURN` is, from 0.0 up to 1.0.
+pub fn phase(now: u64) -> f64 { (now % TURN).to_f64() / TURN.to_f64() }
+
+/// How solid an icon that pulses is.
+pub fn pulse(now: u64) -> f64 {
+    let there = phase(now) * 2.0
+    let x = if there > 1.0 { 2.0 - there } else { there }
+    // Slower at both ends.
+    1.0 - (1.0 - FAINT) * x * x * (3.0 - 2.0 * x)
+}
+
+/// How solid a spoke of a loader is. The first one is at the top, and the darkest one goes around clockwise.
+pub fn spoke(at: u64, now: u64) -> f64 {
+    let behind = (now / STEP % SPOKES + SPOKES - at) % SPOKES
+    0.9 - behind.to_f64() * 0.1
+}
+
+/// Moves what is drawn in `area` from here to `end_motion`.
+pub fn begin_motion(motion: cast.Motion, area: Rect, now: u64) needs { Cocoa } {
+    if motion == .Still { return }
+    let context = Cocoa.ns_context()
+    Cocoa.save_graphics(context)
+    if motion == .Spin { turn(area, phase(now) * 360.0) }
+    if motion == .Pulse {
+        // Pictures do not follow the opacity by themselves, but a layer does.
+        let canvas = Cocoa.canvas(Cocoa.current_context(context))
+        Cocoa.set_opacity(canvas, pulse(now))
+        Cocoa.begin_layer(canvas, move area, 0)
+    }
+}
+
+pub fn end_motion(motion: cast.Motion) needs { Cocoa } {
+    if motion == .Still { return }
+    let context = Cocoa.ns_context()
+    if motion == .Pulse { Cocoa.end_layer(Cocoa.canvas(Cocoa.current_context(context))) }
+    Cocoa.restore_graphics(context)
+}
+
+/// Turns what is drawn next around the middle of `area`.
+priv fn turn(area: Rect, degrees: f64) needs { Cocoa } {
+    let x = area.x + area.width / 2.0
+    let y = area.y + area.height / 2.0
+    let change = Cocoa.transform(Cocoa.ns_transform())
+    Cocoa.move_by(change, x, y)
+    Cocoa.rotate(change, degrees)
+    Cocoa.move_by(change, -x, -y)
+    Cocoa.apply(change)
+}
+
+/// Draws a wheel in the middle of `area`. `scale` is 1.0 in a row, as in `draw_icon`.
+pub fn draw_loader(area: Rect, color: cast.Id, scale: f64, now: u64) needs { Cocoa } {
+    let context = Cocoa.ns_context()
+    let width = 2.0 * scale
+    let bar = Rect { x: area.x + (area.width - width) / 2.0, y: area.y + area.height / 2.0 - 8.5 * scale, width, height: 4.5 * scale }
+    for i in 0..SPOKES {
+        Cocoa.save_graphics(context)
+        turn(area, i.to_f64() * 360.0 / SPOKES.to_f64())
+        Cocoa.set_fill(Cocoa.with_alpha(color, spoke(i, now)))
+        Cocoa.fill(rounded(bar, 0.0, width / 2.0))
+        Cocoa.restore_graphics(context)
+    }
+}

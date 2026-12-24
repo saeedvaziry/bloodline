@@ -27,21 +27,21 @@ pub fn cell_area(position: u64, columns: u64, width: f64, line_height: f64) -> R
     Rect { x: x + GAP, y: y + GAP, width: cell - GAP * 2.0, height: line_height - GAP * 2.0 }
 }
 
-pub fn Panel.draw_grid(p: Panel, l: List) needs { Cocoa, cast.Mac } {
+pub fn Panel.draw_grid(p: Panel, l: List, now: u64) needs { Cocoa, cast.Mac } {
     let width = Cocoa.bounds(p.list).width
     let height = p.line_height(l)
     for i in l.first..l.end(p.visible(l), 0) {
         let position = i - l.first
         let number: str = if l.is_numbered && position < 9 { "${position + 1}" } else { "" }
-        p.draw_cell(l.rows[i], cell_area(position, l.columns, width, height), i == l.selected, number)
+        p.draw_cell(l.rows[i], cell_area(position, l.columns, width, height), i == l.selected, number, now)
     }
 }
 
-priv fn Panel.draw_cell(p: Panel, row: Row, area: Rect, selected: bool, number: str) needs { Cocoa, cast.Mac } {
+priv fn Panel.draw_cell(p: Panel, row: Row, area: Rect, selected: bool, number: str, now: u64) needs { Cocoa, cast.Mac } {
     let strong = Cocoa.label_color(Cocoa.ns_color())
     let icon = row.item.icon.clone()
     let radius = p.inner_radius(area)
-    if is_web(icon) || is_picture(icon) {
+    if row.item.motion != .Loader && (is_web(icon) || is_picture(icon)) {
         if p.picture_of(icon) is .Some(picture) { draw_picture(picture, area, radius) } else { fill_plate(area, radius, strong) }
         if selected {
             // On top, because the picture covers the whole cell.
@@ -50,7 +50,14 @@ priv fn Panel.draw_cell(p: Panel, row: Row, area: Rect, selected: bool, number: 
         }
     } else {
         if selected { p.draw_glass(area) } else { fill_plate(area, radius, strong) }
-        draw_icon(icon, area, strong, area.height / 38.0)
+        let scale = area.height / 38.0
+        if row.item.motion == .Loader {
+            draw_loader(area, strong, scale, now)
+        } else {
+            begin_motion(row.item.motion, area, now)
+            draw_icon(icon, area, strong, scale)
+            end_motion(row.item.motion)
+        }
     }
     if !number.is_empty() { draw_badge(number, area.x + 5.0, area.y + 5.0) }
     if row.is_pinned {

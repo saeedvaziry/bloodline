@@ -19,7 +19,7 @@ test "a timer starts, is listed and can be stopped" {
         assert started.toast == "5 min: tea"
         let listed = cast.Reply {}
         cast.Plugin.search(mut me, "timer ", mut listed)
-        assert listed.items.len() == 1
+        assert listed.items.len() == 1 && listed.items[0].accessory.is_some()
         let stopped = cast.Reply {}
         cast.Plugin.run(mut me, listed.items[0].id, mut stopped)
         assert me.items.is_empty()

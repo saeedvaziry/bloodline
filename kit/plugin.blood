@@ -107,6 +107,11 @@ pub struct Item {
     /// An SF Symbol (`"globe"`), an emoji, or the path of a file: a picture is shown small, of others the icon.
     /// Also the `https://` address of a picture, which is loaded when the row is on the screen. A GIF moves.
     icon: str = "sparkle"
+    /// How `icon` moves, for as long as the row is there. The app does it, without `Reply.again`. In a grid, pictures
+    /// only make way for a `Loader`.
+    motion: Motion = .Still
+    /// Something small at the right of the row, such as a loader: `Accessory { motion: .Loader }`. Not in a grid.
+    accessory: Option<Accessory> = .None
     /// Higher is closer to the top. `cast.score` makes one from the query.
     score: i64 = 0
     /// Moves up when it is picked often. This saves `id` to disk, so leave it off for private text.
@@ -115,6 +120,18 @@ pub struct Item {
     progress: Option<f64> = .None
     /// Shows a pane next to the list, which `Plugin.preview` fills while this item is selected.
     preview: bool = false
+}
+
+/// How an icon moves. `Loader` shows a turning wheel in place of the icon, for work that takes an unknown time.
+/// `Spin` turns the icon around, and `Pulse` fades it out and in.
+@derive(Copy, Eq, bind.Pack)
+pub enum Motion { Still, Loader, Spin, Pulse }
+
+@derive(bind.Pack)
+pub struct Accessory {
+    /// An SF Symbol or an emoji. A `Loader` needs none.
+    icon: str = ""
+    motion: Motion = .Still
 }
 
 /// What the pane next to the list shows. A picture goes before text.
@@ -204,7 +221,7 @@ pub struct Theme {
 }
 
 /// Changes when plugins must be compiled again.
-pub const ABI: u32 = 10
+pub const ABI: u32 = 11
 
 /// The calls that go through `serve`.
 pub const VERSION: u32 = 0

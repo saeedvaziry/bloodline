@@ -23,7 +23,10 @@ layer Timer: cast.Plugin needs { std.sys.Clock, cast.Mac } {
         for running in me.items {
             // `score` holds the second at which it ends.
             let left = std.num.max(running.score - now, 0)
-            out.items.push(cast.Item { id: "stop ${running.id}", title: running.title.clone(), subtitle: "${clock(left)}, Enter stops it", icon: "timer", score: -left })
+            out.items.push(cast.Item {
+                id: "stop ${running.id}", title: running.title.clone(), subtitle: "${clock(left)}, Enter stops it", icon: "timer", score: -left,
+                accessory: .Some(cast.Accessory { icon: "hourglass", motion: .Pulse }),
+            })
         }
     }
 

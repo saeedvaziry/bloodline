@@ -35,7 +35,7 @@ pub struct App {
     /// What plugins want from the web since the last key, and when to get it.
     wanted: Vec<Wanted> = []
     fetch_at: u64 = 0
-    /// When the next picture has to move.
+    /// When the next picture or icon has to move.
     frame_at: u64 = 0
     /// How many columns the plugin wants for the rows that it found.
     columns: u64 = 0
@@ -131,13 +131,13 @@ priv fn App.draw(mut a: App) needs { Everything } {
         let _ = a.web.start(a.delegate, address, .Picture(address.clone()))
     }
     let now = std.sys.Clock.now()
-    let next = a.panel.step_pictures(a.list, now)
+    let next = earliest(a.panel.step_pictures(a.list, now), next_motion(a.list, a.visible(), now))
     if next != 0 && (a.frame_at == 0 || next < a.frame_at) {
-        // Not more than 30 times a second, however many pictures there are.
+        // Not more than 30 times a second, however many things move.
         a.frame_at = std.num.max(next, now + 33_000_000)
         a.wake((a.frame_at - now).to_f64() / 1_000_000_000.0)
     }
-    a.panel.draw(a.list, a.foot(), a.preview)
+    a.panel.draw(a.list, a.foot(), a.preview, now)
 }
 
 /// Calls `tick` once more, a little late so that it is never too early.

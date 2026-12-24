@@ -1,7 +1,7 @@
 namespace define
 
 /// "define blood" looks a word up on the web. Shows how to get something from the web without holding up the panel:
-/// `search` asks for it, and `fetched` keeps the answer.
+/// `search` asks for it and shows a loader, and `fetched` keeps the answer.
 layer Define: cast.Plugin needs { std.sys.Fs, cast.Mac } {
     fn info() -> cast.Info {
         cast.Info {
@@ -18,6 +18,7 @@ layer Define: cast.Plugin needs { std.sys.Fs, cast.Mac } {
         if (me.vars.lookup("shown") ?? "") != word {
             let url = "https://api.dictionaryapi.dev/api/v2/entries/en/"
             std.enc.push_percent(mut url, word, .Component)
+            out.items.push(cast.Item { id: "loading", title: "Looking up “$word”", icon: "character.book.closed", motion: .Loader })
             out.fetch.push(cast.Fetch { id: word, url })
             return
         }
@@ -30,7 +31,7 @@ layer Define: cast.Plugin needs { std.sys.Fs, cast.Mac } {
     fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
         match id {
             "open" => out.query = .Some("define ")
-            "nothing" => out.then = .Stay
+            "nothing" | "loading" => out.then = .Stay
             _ => {
                 cast.copy(id)
                 out.toast = "Copied"

@@ -28,6 +28,8 @@ pub struct Hint { label: str, caps: Vec<str> }
 priv const INPUT_HEIGHT: f64 = 60.0
 pub const PAD: f64 = 8.0
 priv const ICON: f64 = 26.0
+/// Of what is at the right of a row.
+priv const ACCESSORY: f64 = 18.0
 priv const BAR_WIDTH: f64 = 96.0
 priv const BAR_HEIGHT: f64 = 6.0
 priv const CAP: f64 = 20.0
@@ -199,10 +201,11 @@ pub fn Panel.picture_of(p: Panel, icon: str) -> Option<cast.Id> {
 
 priv fn picture_key(path: str, pixels: i32) -> str { "$pixels $path" }
 
-pub fn Panel.draw(p: Panel, l: List, foot: Option<Foot>, preview: cast.Preview) needs { Cocoa, cast.Mac } {
+/// `now` says how far everything is that moves.
+pub fn Panel.draw(p: Panel, l: List, foot: Option<Foot>, preview: cast.Preview, now: u64) needs { Cocoa, cast.Mac } {
     if foot is .Some(f) { p.draw_foot(f) }
     if l.columns > 0 {
-        p.draw_grid(l)
+        p.draw_grid(l, now)
         return
     }
     let width = if l.has_pane { LIST_WIDTH } else { Cocoa.bounds(p.list).width }
@@ -212,7 +215,7 @@ pub fn Panel.draw(p: Panel, l: List, foot: Option<Foot>, preview: cast.Preview) 
         let row = l.rows[at].clone()
         if l.is_numbered && i < 9 { row.caps = ["⌘", "${i + 1}"] }
         if l.has_pane { row.item.subtitle = "" } // The title needs the room.
-        p.draw_row(row, i, at == l.selected, width)
+        p.draw_row(row, i, at == l.selected, width, now)
     }
     if l.has_pane && l.selected < l.rows.len() { p.draw_pane(l.rows[l.selected].item, preview) }
 }
@@ -336,7 +339,7 @@ priv fn draw_tag(text: str, right: f64, middle: f64, color: cast.Id) -> f64 need
 
 priv fn tag_width(text: f64) -> f64 { std.num.max(text.ceil() + 11.0, CAP) }
 
-priv fn Panel.draw_row(p: Panel, row: Row, position: u64, selected: bool, width: f64) needs { Cocoa, cast.Mac } {
+priv fn Panel.draw_row(p: Panel, row: Row, position: u64, selected: bool, width: f64, now: u64) needs { Cocoa, cast.Mac } {
     let item = row.item.clone()
     let colors = Cocoa.ns_color()
     let height = p.theme.row_height
@@ -346,10 +349,16 @@ priv fn Panel.draw_row(p: Panel, row: Row, position: u64, selected: bool, width:
     let weak = if selected { Cocoa.with_alpha(strong, 0.7) } else { Cocoa.secondary(colors) }
 
     let icon_area = Rect { x: 20.0, y: y + (height - ICON) / 2.0, width: ICON, height: ICON }
-    if is_picture(item.icon) || is_web(item.icon) {
-        if p.picture_of(item.icon) is .Some(picture) { draw_picture(picture, icon_area, 5.0) }
+    if item.motion == .Loader {
+        draw_loader(icon_area, strong, 1.0, now)
     } else {
-        draw_icon(item.icon, icon_area, strong, 1.0)
+        begin_motion(item.motion, icon_area, now)
+        if is_picture(item.icon) || is_web(item.icon) {
+            if p.picture_of(item.icon) is .Some(picture) { draw_picture(picture, icon_area, 5.0) }
+        } else {
+            draw_icon(item.icon, icon_area, strong, 1.0)
+        }
+        end_motion(item.motion)
     }
 
     let right = width - 22.0
@@ -358,6 +367,11 @@ priv fn Panel.draw_row(p: Panel, row: Row, position: u64, selected: bool, width:
         right -= 22.0
     }
     if !row.caps.is_empty() { right = draw_caps(row.caps, right, y + height / 2.0, strong) - 12.0 }
+    if item.accessory is .Some(extra) {
+        right -= ACCESSORY
+        draw_accessory(extra, Rect { x: right, y: y + (height - ACCESSORY) / 2.0, width: ACCESSORY, height: ACCESSORY }, weak, now)
+        right -= 10.0
+    }
     if item.progress is .Some(done) {
         right -= BAR_WIDTH
         p.draw_bar(done, Rect { x: right, y: y + (height - BAR_HEIGHT) / 2.0, width: BAR_WIDTH, height: BAR_HEIGHT }, strong)
@@ -385,6 +399,16 @@ priv fn Panel.draw_row(p: Panel, row: Row, position: u64, selected: bool, width:
     let title_width = std.num.min(size.width.ceil(), std.num.max(room, 0.0))
     Cocoa.draw_text(title, move Rect { x: 58.0, y: y + (height - size.height) / 2.0, width: title_width, height: size.height }, large)
     if alias_width > 0.0 { let _ = draw_tag(row.alias, 58.0 + title_width + 9.0 + alias_width, y + height / 2.0, strong) }
+}
+
+priv fn draw_accessory(extra: cast.Accessory, area: Rect, color: cast.Id, now: u64) needs { Cocoa, cast.Mac } {
+    if extra.motion == .Loader {
+        draw_loader(area, color, 0.8, now)
+        return
+    }
+    begin_motion(extra.motion, area, now)
+    draw_icon(extra.icon, area, color, 0.8)
+    end_motion(extra.motion)
 }
 
 /// A bar with round ends that is `done` full, from 0.0 to 1.0.

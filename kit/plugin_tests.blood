@@ -119,3 +119,13 @@ test "only a good answer has a text" {
         assert Fetched { status: 0 }.text().is_none()
     }
 }
+
+test "an item keeps its motion and what is at its right on the way to the core" {
+    let item = Item { id: "a", title: "A", motion: .Spin, accessory: .Some(Accessory { motion: .Loader }) }
+    let .Some(same) = unpacked<Item>(packed(item)) else { assert false; return }
+    assert same.motion == .Spin
+    let .Some(extra) = same.accessory else { assert false; return }
+    assert extra.motion == .Loader && extra.icon == ""
+    let .Some(plain) = unpacked<Item>(packed(Item { id: "b", title: "B" })) else { assert false; return }
+    assert plain.motion == .Still && plain.accessory.is_none()
+}

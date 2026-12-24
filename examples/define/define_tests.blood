@@ -7,3 +7,17 @@ test "reads the meanings" {
     assert rows[0].title == "A greeting."
     assert rows[0].subtitle == "noun"
 }
+
+test "a loader is there until the answer is, also if there is none" {
+    provide { std.sys.MemFs, cast.Mac, Define } {
+        let me = cast.Memory {}
+        let waiting = cast.Reply {}
+        cast.Plugin.search(mut me, "define hi", mut waiting)
+        assert waiting.items.len() == 1 && waiting.items[0].motion == .Loader && waiting.fetch[0].id == "hi"
+        let failed = cast.Reply {}
+        cast.Plugin.fetched(mut me, "hi", cast.Fetched { status: 0 }, mut failed)
+        let done = cast.Reply {}
+        cast.Plugin.search(mut me, "define hi", mut done)
+        assert done.items.len() == 1 && done.items[0].motion == .Still && done.fetch.is_empty()
+    }
+}

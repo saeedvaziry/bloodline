@@ -27,6 +27,8 @@ layer Manage: cast.Plugin needs { std.sys.Fs, std.sys.Env, cast.Mac, Bundle } {
         // In place of the command, which has no bar.
         let installing = agent_kit()
         installing.subtitle = "Installing"
+        installing.icon = "arrow.triangle.2.circlepath"
+        installing.motion = .Spin
         installing.progress = .Some(done(me).to_f64() / me.items.len().to_f64())
         out.offer(query, move installing)
     }
