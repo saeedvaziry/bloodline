@@ -91,7 +91,7 @@ h2 { font-size: clamp(2.25rem, 5vw, 3.75rem); font-variation-settings: "opsz" 18
 .command button { padding: 0.35rem 0.85rem; border: 0; border-radius: 8px; background: rgb(255 255 255 / 0.1); font-size: 0.875rem; }
 .command button:hover { background: rgb(255 255 255 / 0.18); }
 .inline { padding: 0; border: 0; background: none; color: var(--bone); text-decoration: underline; text-decoration-color: var(--blood); text-underline-offset: 0.25em; }
-pre { overflow-x: auto; padding: 1.5rem; border-radius: 12px; background: var(--well); color: #cdbdb9; font: 0.78125rem/1.7 var(--code); }
+pre { overflow-x: auto; padding: 1.5rem; border-radius: 12px; background: var(--well); color: #cdbdb9; font: 0.75rem/1.75 var(--code); }
 pre code { font: inherit; }
 dl { display: grid; grid-template-columns: 19rem 1fr; gap: 2rem 2.5rem; margin-top: 2.5rem; align-items: baseline; }
 dt { font-weight: 600; }
