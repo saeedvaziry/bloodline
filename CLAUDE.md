@@ -40,3 +40,14 @@ In the report, say what the user gets and what plugins get.
 3. If the build worked, `open dist/Bloodline.app`.
 
 The user tries out the app in person: no VM. Say what you could not check.
+
+## After every release
+
+`docs/RELEASING.md` has how to release. When the workflow has published it, replace the app in `/Applications` with the released one, not
+with the build in `dist/`:
+
+1. Download it to a new temporary folder: `gh release download vX.Y.Z --pattern "Bloodline-X.Y.Z.zip" --dir <folder>`, then unpack it there with
+   `ditto -x -k`.
+2. Go on only if `codesign --verify --deep --strict` and `spctl --assess --type exec` accept it, and its version is the new one.
+3. `pkill -x Bloodline`, remove `/Applications/Bloodline.app`, and `ditto` the new one there.
+4. `open /Applications/Bloodline.app`, and check that this is the one that runs.
