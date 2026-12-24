@@ -153,7 +153,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist
-          gh release create "$TAG" "$DMG" "$ZIP" appcast.xml \
+          cp "$DMG" Bloodline.dmg # The site links to this name, which is the same for every version.
+          gh release create "$TAG" "$DMG" Bloodline.dmg "$ZIP" appcast.xml \
             --title "Bloodline $APP_VERSION" --target "$GITHUB_SHA" --generate-notes
 
       - name: Remove the keychain

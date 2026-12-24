@@ -4,7 +4,8 @@
 
 <h1 align="center">Bloodline</h1>
 
-<p align="center">A fast macOS launcher where everything is a plugin, written in <a href="https://github.com/anomalyco/blood">Blood</a>.</p>
+<p align="center">A fast macOS launcher where everything is a plugin, written in <a href="https://github.com/anomalyco/blood">Blood</a>.<br>
+<a href="https://saeedvaziry.github.io/bloodline/">Try it in your browser</a></p>
 
 [Download the latest version](https://github.com/saeedvaziry/bloodline/releases/latest) and drag it to Applications. It needs an Apple silicon Mac with macOS 14
 or newer. Press `⌥Space` to open it.

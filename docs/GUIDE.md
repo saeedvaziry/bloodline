@@ -143,6 +143,7 @@ Your own build does not update itself. [`RELEASING.md`](RELEASING.md) has the st
 | `kit/` | What plugins are written against |
 | `plugins/` | The plugins that come with the app |
 | `examples/` | More plugins to learn from. They are not in the app, only their source is |
+| `site/` | The [landing page](https://saeedvaziry.github.io/bloodline/). A push to `main` publishes it |
 | `agents/` | What AI agents get. `build.sh` adds the source of all plugins, and Blood's own skill |
 
 `blood test` runs the tests, and `blood check` and `blood lint` the rest.
