@@ -25,6 +25,8 @@ layer Dictation: cast.Plugin needs { cast.Mac, std.sys.Fs, std.sys.Env, std.sys.
                         cast.DropdownItem { id: "rightctrl", title: "Right Control" }
                         cast.DropdownItem { id: OFF.clone(), title: "Off" }
                     ],
+                    // No key until the user picks one: not everybody dictates, and `Fn` does other things too.
+                    normal: OFF.clone(),
                 }
                 cast.Setting {
                     id: "lock",
@@ -48,11 +50,11 @@ layer Dictation: cast.Plugin needs { cast.Mac, std.sys.Fs, std.sys.Env, std.sys.
         }
     }
 
-    /// The key is only watched once there is a model, so that nobody is asked for a permission for nothing.
+    /// A key is only watched once the user picked one and there is a model, so that nobody is asked for a permission for nothing.
     fn holds(mut me: cast.Memory, mut out: Vec<cast.Hold>) {
         let key = me.setting("key")
-        if key == OFF || ready_model(me.setting("model")).is_none() { return }
-        out.push(cast.Hold { keys: if key.is_empty() { "fn" } else { key }, id: "talk" })
+        if !has_key(me) || ready_model(me.setting("model")).is_none() { return }
+        out.push(cast.Hold { keys: key, id: "talk" })
     }
 
     fn held(mut me: cast.Memory, id: str, press: cast.Press, mut out: cast.Reply) {
@@ -164,6 +166,12 @@ priv const OFF: str = "off"
 /// How many of the last dictations are kept. Only in memory: what people say is private.
 priv const KEPT: u64 = 25
 
+/// If the user picked a key to hold.
+priv fn has_key(me: cast.Memory) -> bool {
+    let key = me.setting("key")
+    !key.is_empty() && key != OFF
+}
+
 priv fn talk_of(me: cast.Memory) -> Talk { me.kept<Talk>("talk") ?? Talk {} }
 
 /// Starts or ends a recording: tells the program, and shows that on the screen.
@@ -261,7 +269,8 @@ priv fn rows(me: cast.Memory, wanted: str, mut out: cast.Reply) needs { std.sys.
     let getting = me.vars.lookup("getting") ?? ""
     let has_one = ready_model(me.setting("model")).is_some()
     if has_one && out.items.is_empty() && wanted.is_empty() && getting.is_empty() {
-        out.items.push(cast.Item { id: "talk", title: "Start Dictation", subtitle: "Or hold the key and talk", icon: "waveform", score: 2000 })
+        let subtitle = if has_key(me) { "Or hold the key and talk" } else { "⌘K > Hold to Talk picks a key to hold" }
+        out.items.push(cast.Item { id: "talk", title: "Start Dictation", subtitle, icon: "waveform", score: 2000 })
     }
     let order: i64 = 0
     for m in models() {

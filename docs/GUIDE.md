@@ -48,7 +48,7 @@ shortcut or alias, so take care when you share it. After changing that by hand, 
 |---|---|
 | `apps` | Finds and opens apps |
 | `calc` | `12*(3+4)/5`, `200 * 15%`, `2^10`. Enter copies the result |
-| `dictation` | Hold `Fn`, talk, let go, and the words are typed where the cursor is. See below |
+| `dictation` | Talk, and the words are typed where the cursor is. Off until you download a speech model. See below |
 | `clipboard` | The texts and images you copied in the last 7 days, with a preview. Enter pastes one into the app you were in, and leaves it on the clipboard. Skips what password managers copy. `cb foo` searches it, `cb image` lists the images |
 | `emoji` | `em party` finds 🎉. Enter types it into the app you were in |
 | `gif` | `gif happy cat` searches GIPHY or KLIPY. Enter copies the GIF, ready to paste into a chat. WhatsApp Web makes a still picture of GIF files: for that, use `⌘K` > Copy for WhatsApp Web, or set "Enter Copies" |
@@ -60,19 +60,23 @@ shortcut or alias, so take care when you share it. After changing that by hand, 
 
 ### Dictation
 
-Type `dictation` and download a speech model, about 730 MB. The words are written down on your Mac, and nothing is sent anywhere.
+Type `dictation` and download a speech model, about 730 MB. None comes with the app. The words are written down on your Mac, and
+nothing is sent anywhere.
 
-- **Hold `Fn`** and talk. Let go, and the text is typed into the app you are in, or into Bloodline's search field if that
+It has no key at first. In the `⌘K` menu of its rows, or in Settings, "Hold to Talk" picks one, such as `Fn`. "Start or Stop
+Dictation" works without one, and can have a shortcut as any command can.
+
+- **Hold the key** and talk. Let go, and the text is typed into the app you are in, or into Bloodline's search field if that
   is open. The clipboard stays as it is.
 - **Tap it twice** to keep recording without holding it. Press it again to stop.
 - **`Esc`**, or pressing another key with it, throws the recording away.
 - `dictation ` lists the last 25 things you said, until Bloodline quits. Enter types one again.
 
 The first time, macOS asks to allow Bloodline under Privacy & Security > Accessibility, to see the key and to type, and then under
-Microphone. "Hold to Talk" changes the key or turns it off, "Speech Model" picks English only, 25 European languages or most languages,
-and there are settings for the double tap and the sounds. If `Fn` also opens the emoji picker or Apple's dictation, set "Press 🌐 key to"
-to "Do Nothing" in System Settings > Keyboard. It records from the default microphone. Models are in
-`~/Library/Application Support/Bloodline/dictation`. Those of the VTT app are used as they are, so quit VTT, or both will type.
+Microphone. "Speech Model" picks English only, 25 European languages or most languages, and there are settings for the double tap and
+the sounds. If you pick `Fn` and it also opens the emoji picker or Apple's dictation, set "Press 🌐 key to" to "Do Nothing" in System
+Settings > Keyboard. It records from the default microphone. Models are in `~/Library/Application Support/Bloodline/dictation`. Those
+of the VTT app are used as they are, so quit VTT, or both will type.
 
 ### Clipboard and GIF
 

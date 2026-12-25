@@ -27,6 +27,14 @@ test "without a model there is no key to watch, only downloads" {
     }
 }
 
+test "no key is held until the user picks one" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Dictation } {
+        let settings = cast.Plugin.info().settings
+        assert settings[0].id == "key" && settings[0].current("") == "off"
+        assert settings[0].current("fn") == "fn"
+    }
+}
+
 test "what was said is typed, listed the newest first and typed again" {
     provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Dictation } {
         let me = cast.Memory {}
