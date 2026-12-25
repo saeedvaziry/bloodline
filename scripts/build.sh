@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Builds dist/Bloodline.app: the core, and each folder in plugins/ as a library. A plugin folder can also have `files/`,
+# Builds "dist/Bloodline Dev.app": the core, and each folder in plugins/ as a library. A plugin folder can also have `files/`,
 # and `helper/build.sh`, which builds programs of its own. The app does the same with the plugins of the user, so nothing
 # here may be only for ours.
+# For macOS, "Bloodline Dev" is an app of its own. So it asks for its own permissions, once, and keeps them from one build to
+# the next, and the installed Bloodline keeps its own. That takes a certificate: ad-hoc signed, each build is a new app.
 # Needs an Apple silicon Mac, the Xcode command line tools, cmake, and mise, which gets Blood and Sparkle.
+#   RELEASE=1              builds dist/Bloodline.app, the app that people install, as the release workflow does
 #   APP_VERSION            default: the one in packaging/Info.plist
 #   BUILD_NUMBER           has to go up with each release, default 1
 #   SIGN_IDENTITY          default: the Apple Development certificate, or ad-hoc if there is none
@@ -10,7 +13,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP="dist/Bloodline.app"
+if [[ "${RELEASE:-}" == 1 ]]; then
+    NAME="Bloodline" ID="com.bloodline.app" EXECUTABLE="Bloodline"
+else
+    NAME="Bloodline Dev" ID="com.bloodline.app.dev" EXECUTABLE="BloodlineDev"
+fi
+APP="dist/$NAME.app"
 RESOURCES="$APP/Contents/Resources"
 FEED="https://github.com/saeedvaziry/bloodline/releases/latest/download/appcast.xml"
 export MACOSX_DEPLOYMENT_TARGET=14.0
@@ -42,9 +50,12 @@ done
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Helpers" \
     "$RESOURCES/plugins" "$RESOURCES/files" "$RESOURCES/kit" "$RESOURCES/agents" "$RESOURCES/licenses"
-cp build/Bloodline "$APP/Contents/MacOS/"
+cp build/Bloodline "$APP/Contents/MacOS/$EXECUTABLE"
 PLIST="$APP/Contents/Info.plist"
 cp packaging/Info.plist "$PLIST"
+plutil -replace CFBundleIdentifier -string "$ID" "$PLIST"
+plutil -replace CFBundleName -string "$NAME" "$PLIST"
+plutil -replace CFBundleExecutable -string "$EXECUTABLE" "$PLIST"
 [[ -z "${APP_VERSION:-}" ]] || plutil -replace CFBundleShortVersionString -string "$APP_VERSION" "$PLIST"
 plutil -replace CFBundleVersion -string "${BUILD_NUMBER:-1}" "$PLIST"
 if [[ -n "${SPARKLE_PUBLIC_ED_KEY:-}" ]]; then

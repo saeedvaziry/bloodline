@@ -154,10 +154,11 @@ dictation.
 
 ```sh
 ./scripts/build.sh
-open dist/Bloodline.app
+open "dist/Bloodline Dev.app"
 ```
 
-Your own build does not update itself. [`RELEASING.md`](RELEASING.md) has the steps for a release.
+That makes "Bloodline Dev", which macOS takes for another app than Bloodline: each keeps its own permissions. They share your plugins and
+settings, so run one at a time. Your own build does not update itself. [`RELEASING.md`](RELEASING.md) has the steps for a release.
 
 ## Layout
 
