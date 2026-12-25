@@ -1,0 +1,21 @@
+{
+  "skills": {
+    "code-review": {
+      "commit": "7930f28532077b18def12bc25d36eeb431af81b2",
+      "computedHash": "89c89beddb1dd1f886d3f1ea2427392833e17d77bd645e81d7d7eb4bac2efa48",
+      "ref": "main",
+      "skillPath": "skills/code-review/SKILL.md",
+      "source": "saeedvaziry/skills",
+      "sourceType": "github"
+    },
+    "implement": {
+      "commit": "7930f28532077b18def12bc25d36eeb431af81b2",
+      "computedHash": "cf990a970ee100d3d05e3e9b72d478458cef9fc0f37e9a2cb153e9eca27d14b5",
+      "ref": "main",
+      "skillPath": "skills/implement/SKILL.md",
+      "source": "saeedvaziry/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
