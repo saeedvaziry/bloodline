@@ -630,7 +630,10 @@ priv fn App.press(mut a: App, key: Key) -> bool needs { Everything } {
             if a.list.columns == 0 || a.list.rows.is_empty() { return false }
             a.list.move_by(if key == .Left { -1 } else { 1 }, visible)
         }
-        .Next => a.list.move_by(1, visible)
+        .Next => {
+            if a.go_inside() { return true }
+            a.list.move_by(1, visible)
+        }
         .Previous => a.list.move_by(-1, visible)
         .First => a.list.jump_by(-a.list.rows.len().to_i64(), visible)
         .Last => a.list.jump_by(a.list.rows.len().to_i64(), visible)

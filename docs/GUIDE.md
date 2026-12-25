@@ -17,7 +17,8 @@ It has no Dock or menu bar icon. To start it with your Mac, add it in System Set
 |---|---|
 | `⌥Space` | Open or close the panel |
 | `⌥⇧V` | Clipboard history |
-| `↑` `↓` `Tab` `Enter` | Choose and run. `Page Up`, `Page Down`, `⌘↑` and `⌘↓` jump |
+| `↑` `↓` `Enter` | Choose and run. `Page Up`, `Page Down`, `⌘↑` and `⌘↓` jump |
+| `Tab` | Go into the row, if it has a list of its own, such as Clipboard History. If not, to the next row |
 | `←` `→` | Move in a grid |
 | `⌘D` | Open the menu next to the search field, such as the GIF site or the kind of emoji |
 | `⌘1` to `⌘9` | Run that row. Hold `⌘` to see the numbers |

@@ -12,3 +12,11 @@ test "commands are found by title, unless the plugin offers them itself" {
     add_commands(mut few, commands, "slee")
     assert few.len() == 1 && few[0].id == "sleep" && few[0].score > 800
 }
+
+test "a row leads to what is inside it, also when only its command knows" {
+    let commands: Vec<cast.Item> = [cast.Item { id: "open", title: "Todo", inside: "todo " }, cast.Item { id: "clear", title: "Clear" }]
+    assert inside_of(Row { plugin: "p", item: cast.Item { id: "open", title: "Todo" } }, commands) == "todo "
+    assert inside_of(Row { plugin: "p", item: cast.Item { id: "work", title: "Work", inside: "todo work" } }, commands) == "todo work"
+    assert inside_of(Row { plugin: "p", item: cast.Item { id: "clear", title: "Clear" } }, commands) == ""
+    assert inside_of(Row { plugin: "p", item: cast.Item { id: "gone", title: "Gone" } }, commands) == ""
+}

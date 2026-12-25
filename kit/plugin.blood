@@ -191,6 +191,8 @@ pub struct Item {
     progress: Option<f64> = .None
     /// Shows a pane next to the list, which `Plugin.preview` fills while this item is selected.
     preview: bool = false
+    /// The query that lists what is inside this item, such as `"cb "`. Tab goes there. Without it, Tab goes to the next row.
+    inside: str = ""
 }
 
 /// How an icon moves. `Loader` shows a turning wheel in place of the icon, for work that takes an unknown time.
@@ -309,7 +311,7 @@ pub struct Theme {
 }
 
 /// Changes when plugins must be compiled again.
-pub const ABI: u32 = 14
+pub const ABI: u32 = 15
 
 /// The calls that go through `serve`.
 pub const VERSION: u32 = 0

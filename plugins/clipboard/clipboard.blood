@@ -7,7 +7,7 @@ layer Clipboard: cast.Plugin needs { cast.Mac, std.sys.Fs, std.sys.Env, std.sys.
         cast.Info {
             name: "Clipboard",
             commands: [
-                cast.Item { id: "open", title: "Clipboard History", subtitle: "cb", icon: "clipboard" }
+                cast.Item { id: "open", title: "Clipboard History", subtitle: "cb", icon: "clipboard", inside: "cb " }
                 cast.Item { id: "clear", title: "Clear Clipboard History", subtitle: "Clipboard", icon: "trash" }
             ],
             keyword: "cb",

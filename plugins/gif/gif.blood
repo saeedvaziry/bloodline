@@ -6,7 +6,7 @@ layer Gif: cast.Plugin needs { cast.Mac, std.sys.Fs, std.sys.Env } {
     fn info() -> cast.Info {
         cast.Info {
             name: "GIF",
-            commands: [cast.Item { id: "open", title: "Search GIFs", subtitle: "gif", icon: "photo.stack" }],
+            commands: [cast.Item { id: "open", title: "Search GIFs", subtitle: "gif", icon: "photo.stack", inside: "gif " }],
             keyword: "gif",
             dropdown: [cast.DropdownItem { id: s.id.clone(), title: s.name.clone() } for s in sites()],
             settings: [

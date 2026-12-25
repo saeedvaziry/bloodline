@@ -8,7 +8,7 @@ layer Dictation: cast.Plugin needs { cast.Mac, std.sys.Fs, std.sys.Env, std.sys.
         cast.Info {
             name: "Dictation",
             commands: [
-                cast.Item { id: "open", title: "Dictation", subtitle: "dictation", icon: "mic" }
+                cast.Item { id: "open", title: "Dictation", subtitle: "dictation", icon: "mic", inside: "dictation " }
                 cast.Item { id: "talk", title: "Start or Stop Dictation", subtitle: "Dictation", icon: "waveform" }
             ],
             keyword: "dictation",

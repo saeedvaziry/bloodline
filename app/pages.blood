@@ -105,13 +105,39 @@ pub fn App.show_actions(mut a: App) needs { Everything } {
     if !row.plugin.is_empty() { a.open_page(.Actions(move row), "") }
 }
 
+/// Shows the choices of the setting that `row` stands for. False if it is something else.
+priv fn App.open_setting(mut a: App, row: Row) -> bool needs { Everything } {
+    if !row.plugin.is_empty() { return false }
+    let target = a.setting_of(row.item.id) ?? return false
+    a.open_page(.Setting(target.clone()), "")
+    a.select("/${target.current}")
+    true
+}
+
+/// Shows what is inside the selected row: the list of a plugin, the settings or the choices of one. False if there is nothing.
+pub fn App.go_inside(mut a: App) -> bool needs { Everything } {
+    if a.list.selected >= a.list.rows.len() { return false }
+    let row = a.list.rows[a.list.selected].clone()
+    match a.page {
+        .Search | .Answer => {
+            if row.key() == settings_row().key() {
+                a.show_settings()
+                return true
+            }
+            let query = ""
+            for p in a.plugins { if p.name == row.plugin { query = inside_of(row, p.info.commands) } }
+            if query.is_empty() { return false }
+            a.show_search(query)
+            true
+        }
+        .Settings | .Actions(_) => a.open_setting(row)
+        _ => false
+    }
+}
+
 /// Enter on the settings page.
 pub fn App.change(mut a: App, row: Row) needs { Everything } {
-    if a.setting_of(row.item.id) is .Some(target) && row.plugin.is_empty() {
-        a.open_page(.Setting(target.clone()), "")
-        a.select("/${target.current}")
-        return
-    }
+    if a.open_setting(row) { return }
     if row.key() == toggle_row().key() { a.open_page(.Record(row.clone()), "") } else { a.open_page(.Actions(row.clone()), "") }
 }
 

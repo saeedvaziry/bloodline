@@ -6,7 +6,7 @@ layer Timer: cast.Plugin needs { std.sys.Clock, cast.Mac } {
     fn info() -> cast.Info {
         cast.Info {
             name: "Timer",
-            commands: [cast.Item { id: "open", title: "Timer", subtitle: "timer 5 tea", icon: "timer" }],
+            commands: [cast.Item { id: "open", title: "Timer", subtitle: "timer 5 tea", icon: "timer", inside: "timer " }],
             keyword: "timer",
             every: 1.0,
         }

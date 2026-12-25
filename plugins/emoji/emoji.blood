@@ -10,7 +10,7 @@ layer Emoji: cast.Plugin needs { cast.Mac, Fonts } {
     fn info() -> cast.Info {
         cast.Info {
             name: "Emoji",
-            commands: [cast.Item { id: "open", title: "Search Emoji", subtitle: "em", icon: "face.smiling" }],
+            commands: [cast.Item { id: "open", title: "Search Emoji", subtitle: "em", icon: "face.smiling", inside: "em " }],
             keyword: "em",
             dropdown: groups(),
         }

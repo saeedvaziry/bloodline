@@ -64,6 +64,13 @@ pub fn Plugin.command(p: Plugin, id: str) -> Option<Row> {
     .None
 }
 
+/// The query that lists what is inside `row`, or nothing. A row that was pinned may not know what its command says.
+pub fn inside_of(row: Row, commands: Vec<cast.Item>) -> str {
+    if !row.item.inside.is_empty() { return row.item.inside.clone() }
+    for c in commands { if c.id == row.item.id { return c.inside.clone() } }
+    ""
+}
+
 /// The answer to `query`, with the commands that match if `with_commands`.
 pub fn Plugin.found(mut p: Plugin, query: str, with_commands: bool) -> cast.Reply needs { Call } {
     let reply = p.ask(cast.SEARCH, query) ?? cast.Reply {}

@@ -8,7 +8,7 @@ layer Todo: cast.Plugin needs { std.sys.Fs, std.sys.Env } {
     fn info() -> cast.Info {
         cast.Info {
             name: "Todo",
-            commands: [cast.Item { id: "open", title: "Todo", subtitle: "todo", icon: "checklist" }],
+            commands: [cast.Item { id: "open", title: "Todo", subtitle: "todo", icon: "checklist", inside: "todo " }],
             keyword: "todo",
         }
     }

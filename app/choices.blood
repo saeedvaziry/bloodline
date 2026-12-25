@@ -20,6 +20,7 @@ pub struct Choice {
     /// Pinned in the list of the plugin's keyword, and not on the opening page.
     is_in_list: bool = false
     preview: bool = false
+    inside: str = ""
 }
 
 /// Everything that the settings change.
@@ -60,7 +61,7 @@ pub fn Choice.key(c: Choice) -> str { "${c.plugin}/${c.id}" }
 pub fn Choice.row(c: Choice) -> Row {
     Row {
         plugin: c.plugin.clone(),
-        item: cast.Item { id: c.id.clone(), title: c.title.clone(), subtitle: c.subtitle.clone(), icon: c.icon.clone(), learn: c.learn, preview: c.preview },
+        item: cast.Item { id: c.id.clone(), title: c.title.clone(), subtitle: c.subtitle.clone(), icon: c.icon.clone(), learn: c.learn, preview: c.preview, inside: c.inside.clone() },
     }
 }
 
@@ -93,7 +94,7 @@ priv fn Choices.at(mut c: Choices, row: Row) -> u64 {
     if c.items.find_index({ i => i.key() == key }) is .Some(at) { return at }
     c.items.push(Choice {
         plugin: row.plugin.clone(), id: row.item.id.clone(), title: row.item.title.clone(), subtitle: row.item.subtitle.clone(),
-        icon: row.item.icon.clone(), learn: row.item.learn, preview: row.item.preview, alias: "", keys: .None,
+        icon: row.item.icon.clone(), learn: row.item.learn, preview: row.item.preview, inside: row.item.inside.clone(), alias: "", keys: .None,
     })
     c.items.len() - 1
 }

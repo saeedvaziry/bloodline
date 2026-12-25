@@ -137,6 +137,13 @@ test "an item keeps its motion and what is at its right on the way to the core" 
     assert plain.motion == .Still && plain.accessory.is_none()
 }
 
+test "an item says what is inside it, and most have nothing" {
+    let .Some(list) = unpacked<Item>(packed(Item { id: "open", title: "Todo", inside: "todo " })) else { assert false; return }
+    assert list.inside == "todo "
+    let .Some(plain) = unpacked<Item>(packed(Item { id: "b", title: "B" })) else { assert false; return }
+    assert plain.inside == ""
+}
+
 /// Wants one key, and says what happens to it and what its program says.
 layer Holder: Plugin {
     fn info() -> Info { Info { name: "Holder" } }

@@ -25,6 +25,17 @@ test "choices survive a restart" {
     }
 }
 
+test "a pinned row still knows what is inside it" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/c")?
+        let c = Choices {}
+        c.set_pin(Row { plugin: "p", item: cast.Item { id: "work", title: "Work", inside: "todo work" } }, .Home)
+        assert c.save("/c/settings.json")
+        let .Some(again) = Choices.load("/c/settings.json") else { assert false; return }
+        assert again.items[0].row().item.inside == "todo work"
+    }
+}
+
 test "a missing file is empty and a broken one is not" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/c")?

@@ -6,7 +6,7 @@ layer Define: cast.Plugin needs { std.sys.Fs, cast.Mac } {
     fn info() -> cast.Info {
         cast.Info {
             name: "Define",
-            commands: [cast.Item { id: "open", title: "Define a Word", subtitle: "define", icon: "character.book.closed" }],
+            commands: [cast.Item { id: "open", title: "Define a Word", subtitle: "define", icon: "character.book.closed", inside: "define " }],
             keyword: "define",
         }
     }

@@ -154,6 +154,8 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 - With `keyword: "todo"`, a query that starts with `todo ` goes only to this plugin, with the `todo ` still in it and not
   trimmed: `"todo "`, `"todo milk"`. Any other
   query goes to every plugin, so return early from those, and add a command whose `run` sets `out.query = .Some("todo ")`.
+- Give that command `inside: "todo "` too, so that Tab goes into the list. It works for any item that has more items inside, such as a
+  folder: `inside` is the query that lists them. On items without it, Tab goes to the next row.
 - Use one when the plugin has a list of its own or takes free text.
 
 **After `run` and `act`**
