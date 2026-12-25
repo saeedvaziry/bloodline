@@ -108,7 +108,7 @@ pub fn Panel.spot_of(p: Panel, event: cast.Id) -> cast.Spot needs { Cocoa } {
 // Shapes
 
 /// Loads the pictures that the shapes need and that are not there yet.
-priv fn Panel.load_icons(mut p: Panel, canvas: cast.Canvas) needs { Cocoa, cast.Mac } {
+pub fn Panel.load_icons(mut p: Panel, canvas: cast.Canvas) needs { Cocoa, cast.Mac } {
     if p.pictures.len() > 60 { p.forget_pictures() }
     for shape in canvas.shapes {
         if shape is .Icon { icon, .. } && is_picture(icon) { p.load_large(icon) }

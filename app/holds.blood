@@ -1,0 +1,88 @@
+namespace bloodline
+
+/// A key that a plugin wants to know about while it is held.
+pub struct Wish { plugin: str, keys: str, id: str }
+
+/// What happened to one.
+pub struct Change { wish: Wish, press: cast.Press }
+
+/// Which keys are wanted, and which are down.
+pub struct Holding {
+    wanted: Vec<Wish> = []
+    down: Vec<Wish> = []
+    /// The modifiers as they were the last time.
+    flags: u64 = 0
+    /// The event tap, once macOS has let us make one.
+    tap: Option<cast.Id> = .None
+}
+
+/// The bits of `CGEventFlags`. The ones below 0x10000 say which side of the keyboard.
+priv const CONTROL: u64 = 0x40000
+priv const SHIFT_BIT: u64 = 0x20000
+priv const OPTION: u64 = 0x80000
+priv const COMMAND: u64 = 0x100000
+priv const FUNCTION: u64 = 0x800000
+
+priv struct HeldKey {
+    name: str
+    /// Set while this very key is down.
+    bit: u64
+    /// The only one of Control, Shift, Option and Command that may be set with it. 0 is none.
+    kind: u64
+    /// The same kind of key on the other side, which has to be up.
+    other: u64 = 0
+}
+
+priv fn held_key(name: str) -> Option<HeldKey> {
+    .Some(match name {
+        "fn" => HeldKey { name: "fn", bit: FUNCTION, kind: 0 }
+        "alt" => HeldKey { name: "alt", bit: OPTION, kind: OPTION }
+        "leftalt" => HeldKey { name: "leftalt", bit: 0x20, kind: OPTION, other: 0x40 }
+        "rightalt" => HeldKey { name: "rightalt", bit: 0x40, kind: OPTION, other: 0x20 }
+        "rightcmd" => HeldKey { name: "rightcmd", bit: 0x10, kind: COMMAND, other: 0x08 }
+        "rightctrl" => HeldKey { name: "rightctrl", bit: 0x2000, kind: CONTROL, other: 0x01 }
+        _ => return .None
+    })
+}
+
+priv fn HeldKey.is_alone(m: HeldKey, flags: u64) -> bool {
+    let others = (CONTROL | SHIFT_BIT | OPTION | COMMAND) & ~m.kind
+    flags & others == 0 && flags & m.other == 0
+}
+
+priv fn Wish.same(w: Wish, o: Wish) -> bool { w.plugin == o.plugin && w.id == o.id && w.keys == o.keys }
+
+/// Takes what plugins want now. A key that is no longer wanted is forgotten, without a word.
+pub fn Holding.want(mut h: Holding, move wanted: Vec<Wish>) {
+    h.wanted = wanted
+    let still = h.wanted.clone()
+    h.down.retain { d => still.any({ w => w.same(d) }) }
+}
+
+/// A modifier key went down or up, and these are down now.
+pub fn Holding.modifiers(mut h: Holding, flags: u64) -> Vec<Change> {
+    let changes: Vec<Change> = []
+    let before = h.flags
+    h.flags = flags
+    for wish in h.wanted {
+        let .Some(key) = held_key(wish.keys) else { continue }
+        let held = h.down.find_index { d => d.same(wish) }
+        if held is .Some(at) {
+            let press: cast.Press = if flags & key.bit == 0 { .Up } else if !key.is_alone(flags) { .Cancel } else { continue }
+            h.down.retain { d => !d.same(wish) }
+            changes.push(Change { wish: wish.clone(), press })
+        } else if before & key.bit == 0 && flags & key.bit != 0 && key.is_alone(flags) {
+            // Only as it goes down: letting go of Shift while it is held is not a press.
+            h.down.push(wish.clone())
+            changes.push(Change { wish: wish.clone(), press: .Down })
+        }
+    }
+    changes
+}
+
+/// Another key was pressed, so what is held was part of a shortcut.
+pub fn Holding.other_key(mut h: Holding) -> Vec<Change> {
+    let changes: Vec<Change> = [Change { wish: w.clone(), press: .Cancel } for w in h.down]
+    h.down = []
+    changes
+}

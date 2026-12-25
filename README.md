@@ -10,7 +10,7 @@
 [Download the latest version](https://github.com/saeedvaziry/bloodline/releases/latest) and drag it to Applications. It needs an Apple silicon Mac with macOS 14
 or newer. Press `⌥Space` to open it.
 
-It finds apps, calculates, searches the web, keeps your clipboard history, and has emoji and GIFs. To add something, describe it to
+It finds apps, calculates, searches the web, keeps your clipboard history, types what you say, and has emoji and GIFs. To add something, describe it to
 your AI agent:
 
 ```sh

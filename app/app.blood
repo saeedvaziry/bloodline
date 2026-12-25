@@ -8,6 +8,8 @@ pub struct App {
     builder: Builder
     /// The folder in the app with the plugins that come with it.
     built_in: str
+    /// What those bring along, in a folder for each.
+    built_in_files: str
     usage_file: str
     plugins: Vec<Plugin> = []
     list: List = List {}
@@ -54,6 +56,16 @@ pub struct App {
     send_at: u64 = 0
     /// The user was asked to allow typing. Once is enough.
     has_asked_to_type: bool = false
+    /// The programs that plugins started.
+    programs: Vec<Running> = []
+    holding: Holding = Holding {}
+    /// The function that the event tap calls.
+    tap_callback: u64 = 0
+    /// Run loop modes: what is added for these is served also while a menu is open.
+    common_modes: cast.Id
+    overlays: Vec<Floating> = []
+    /// A plugin whose overlay could not be drawn, until the next tick closes it.
+    broken_overlay: str = ""
     /// Sparkle, in a build that updates itself.
     updater: Option<cast.Id> = .None
     /// When to look at the source of the plugins again.
@@ -86,6 +98,11 @@ pub enum Event {
     DownloadEnded(cast.Id)
     Scrolled(cast.Id)
     LostFocus
+    /// The notification that a program of a plugin wrote something.
+    Heard(cast.Id)
+    /// The kind of an event of the tap, and the event.
+    Tapped(u32, cast.Id)
+    DrawOverlay(cast.Id)
 }
 
 @derive(Copy, Eq)
@@ -100,11 +117,7 @@ pub fn App.handle(mut a: App, event: Event) -> bool needs { Everything } {
         .Launched => a.launch()
         .Opened => a.open()
         .Tick => a.tick()
-        .Typed => {
-            if a.page is .Answer { a.page = .Search }
-            a.marked = .None
-            a.search()
-        }
+        .Typed => a.typed()
         .Pressed(key) => return a.press(key)
         .KeyDown(key) => return a.key_down(key)
         .KeyUp(key) => return a.key_up(key)
@@ -132,8 +145,18 @@ pub fn App.handle(mut a: App, event: Event) -> bool needs { Everything } {
         }
         .Scrolled(wheel) => a.scroll(wheel)
         .LostFocus => a.hide()
+        .Heard(notification) => a.heard(notification)
+        .Tapped(kind, pressed) => a.tapped(kind, pressed)
+        .DrawOverlay(view) => a.draw_overlay(view)
     }
     true
+}
+
+/// The text in the search field has changed.
+priv fn App.typed(mut a: App) needs { Everything } {
+    if a.page is .Answer { a.page = .Search }
+    a.marked = .None
+    a.search()
 }
 
 priv fn App.draw(mut a: App) needs { Everything } {
@@ -195,7 +218,8 @@ priv fn App.refresh(mut a: App) needs { Everything } {
         if std.sys.Fs.exists(a.builder.library(source)) ?? false {
             // A library that will not load is as bad as one that does not compile.
             if a.builder.is_failed(source) { continue }
-            if a.add(source.name, source.stamp, a.builder.library(source)) {
+            let built = Build { name: source.name.clone(), stamp: source.stamp.clone(), library: a.builder.library(source), folder: a.builder.files(source) }
+            if a.add(built) {
                 changed = true
             } else {
                 a.builder.failed.insert(source.name.clone(), source.stamp.clone())
@@ -208,9 +232,12 @@ priv fn App.refresh(mut a: App) needs { Everything } {
         if !file.name.ends_with(".dylib") { continue }
         let name = file.name[..file.name.len() - 6].clone()
         if sources.any({ s => s.name == name }) || a.has(name, BUILT_IN) { continue }
-        if a.add(name, BUILT_IN, "${a.built_in}/${file.name}") { changed = true }
+        let shipped = Build { name: name.clone(), stamp: BUILT_IN.clone(), library: "${a.built_in}/${file.name}", folder: "${a.built_in_files}/$name" }
+        if a.add(shipped) { changed = true }
     }
     let before = a.plugins.len()
+    let gone: Vec<str> = [p.name.clone() for p in a.plugins if p.stamp != BUILT_IN && !sources.any({ s => s.name == p.name })]
+    for name in gone { a.forget(name) }
     a.plugins.retain { p => p.stamp == BUILT_IN || sources.any({ s => s.name == p.name }) }
     if changed || a.plugins.len() != before { a.connect() }
 }
@@ -220,10 +247,11 @@ priv const BUILT_IN: str = "built-in"
 priv fn App.has(a: App, name: str, stamp: str) -> bool { a.plugins.any({ p => p.name == name && p.stamp == stamp }) }
 
 /// Loads a plugin in place of the one with the same name.
-priv fn App.add(mut a: App, name: str, stamp: str, path: str) -> bool needs { Dl, Call } {
-    let loaded = Plugin.load(name, stamp, path, a.known_of(name))
+priv fn App.add(mut a: App, b: Build) -> bool needs { Everything } {
+    let loaded = Plugin.load(b, a.known_of(b.name, b.folder))
     let .Some(plugin) = move loaded else { return false }
-    a.plugins.retain { p => p.name != name }
+    a.forget(b.name)
+    a.plugins.retain { p => p.name != b.name }
     a.plugins.push(move plugin)
     true
 }
@@ -299,6 +327,12 @@ priv fn App.tick(mut a: App) needs { Everything } {
         a.has_to_paste = false
     }
     if a.is_canvas_broken { a.drop_canvas() }
+    if !a.broken_overlay.is_empty() {
+        let plugin = std.mem.take(mut a.broken_overlay)
+        a.drop_overlay(plugin)
+        a.say("$plugin could not draw")
+    }
+    a.move_overlays(now)
     if a.fetch_at != 0 && now >= a.fetch_at {
         a.fetch_at = 0
         for w in std.mem.take(mut a.wanted) { a.fetch(w.plugin, w.fetch) }
@@ -327,12 +361,13 @@ priv fn App.tick(mut a: App) needs { Everything } {
             if move answer is .Some(reply) { answers.push(Answer { plugin: p.name.clone(), reply }) }
         }
     }
-    for answer in answers { a.follow(answer.plugin, answer.reply) }
+    for answer in answers { a.follow_unasked(answer.plugin, answer.reply.clone()) }
     // Plugins can ask for many ticks a second, but files do not change that often.
     if now < a.next_refresh { return }
     a.next_refresh = now + 400_000_000
     let built = a.builder.finish()
     a.refresh()
+    a.watch_keys()
     match built {
         .Ready(source) => { if a.has(source.name, source.stamp) { a.say("${source.name} is ready") } else { a.say("${source.name} does not load") } }
         .Failed(name) => a.say("$name does not compile")
@@ -388,7 +423,7 @@ priv fn App.download_ended(mut a: App, task: cast.Id) needs { Everything } {
 priv fn App.arrived(mut a: App, plugin: str, id: str, move got: cast.Fetched) needs { Everything } {
     // It may be gone, or have been replaced since.
     if !a.plugins.any({ p => p.name == plugin }) { return }
-    a.obey(plugin, a.ask(plugin, cast.FETCHED, cast.packed(cast.Arrival { id: id.clone(), got })))
+    a.obey_unasked(plugin, a.ask(plugin, cast.FETCHED, cast.packed(cast.Arrival { id: id.clone(), got })))
     a.layout() // It may no longer be loading.
 }
 
@@ -683,10 +718,31 @@ priv fn App.run(mut a: App, plugin: str, item: str) needs { Everything } {
 /// Does what a plugin answered, if it did.
 pub fn App.obey(mut a: App, plugin: str, move answer: Option<cast.Reply>) needs { Everything } {
     let .Some(reply) = move answer else {
+        a.forget(plugin) // It starts over, and does not know about its programs.
         a.say("$plugin crashed and was restarted")
         return
     }
     a.follow(plugin, reply)
+}
+
+/// What a plugin says by itself, not because the user picked something in the panel. The text that it wants typed
+/// belongs where the cursor is. While the panel is open that is here, not in the app behind it.
+priv fn App.obey_unasked(mut a: App, plugin: str, move answer: Option<cast.Reply>) needs { Everything } {
+    if move answer is .Some(reply) { a.follow_unasked(plugin, move reply) } else { a.obey(plugin, .None) }
+}
+
+priv fn App.follow_unasked(mut a: App, plugin: str, move reply: cast.Reply) needs { Everything } {
+    let own = reply
+    if !own.insert.is_empty() && a.panel.is_visible() {
+        if !(a.page is .Canvas(_)) && a.panel.type_in(own.insert) {
+            a.typed() // macOS says so too, but while we are busy with this.
+        } else {
+            cast.copy(own.insert) // There is no text field to take it.
+            a.say("Copied")
+        }
+        own.insert = ""
+    }
+    a.follow(plugin, own)
 }
 
 priv fn App.toggle(mut a: App) needs { Everything } { if a.panel.is_visible() { a.hide() } else { a.open() } }
@@ -696,6 +752,14 @@ priv fn App.follow(mut a: App, plugin: str, reply: cast.Reply) needs { Everythin
     if !reply.toast.is_empty() { a.say(reply.toast) }
     if reply.again > 0.0 { a.tick_again(plugin, std.num.clamp(reply.again, 0.01, 86_400.0)) }
     for f in reply.fetch { a.fetch(plugin, f) }
+    for id in reply.stop { a.stop_program(plugin, id) }
+    for p in reply.start { a.start(plugin, p) }
+    for line in reply.send { if program_at(a.programs, plugin, line.id) is .Some(at) { a.programs[at].write(line.text) } }
+    match reply.overlay {
+        .Keep => {}
+        .Show { id, width, height } => a.show_overlay(plugin, id, width, height)
+        .Hide => a.hide_overlay(plugin)
+    }
     if !reply.insert.is_empty() {
         a.insert(reply.insert)
     } else if reply.paste {
@@ -757,10 +821,135 @@ priv fn App.reach_front(mut a: App) -> bool needs { Everything } {
     true
 }
 
+// Programs and held keys
+
+/// Stops everything that goes on for a plugin outside of it, because it is gone or starts over.
+priv fn App.forget(mut a: App, plugin: str) needs { Everything } {
+    for i in 0..a.programs.len() { if a.programs[i].plugin == plugin { a.programs[i].stop(a.delegate) } }
+    a.programs.retain { r => r.plugin != plugin }
+    a.drop_overlay(plugin)
+    let wanted: Vec<Wish> = [w.clone() for w in a.holding.wanted if w.plugin != plugin]
+    a.holding.want(move wanted)
+}
+
+priv fn App.start(mut a: App, plugin: str, p: cast.Program) needs { Everything } {
+    if program_at(a.programs, plugin, p.id) is .Some(_) { return }
+    let started = start_program(plugin, p, a.delegate)
+    if move started is .Some(running) {
+        a.programs.push(move running)
+    } else {
+        a.tell_heard(plugin, p.id, .Ended)
+    }
+}
+
+priv fn App.stop_program(mut a: App, plugin: str, id: str) needs { Everything } {
+    let .Some(at) = program_at(a.programs, plugin, id) else { return }
+    a.programs[at].stop(a.delegate)
+    a.programs.retain { r => r.plugin != plugin || r.id != id }
+}
+
+priv fn App.tell_heard(mut a: App, plugin: str, id: str, move got: cast.Heard) needs { Everything } {
+    if !a.plugins.any({ p => p.name == plugin }) { return }
+    a.obey_unasked(plugin, a.ask(plugin, cast.HEARD, cast.packed(cast.Telling { id: id.clone(), got })))
+}
+
+/// Reads what a program wrote, and gives its plugin each line.
+priv fn App.heard(mut a: App, notification: cast.Id) needs { Everything } {
+    let handle = Cocoa.subject(notification)
+    for i in 0..a.programs.len() {
+        if a.programs[i].from_it != handle { continue }
+        let plugin = a.programs[i].plugin.clone()
+        let id = a.programs[i].id.clone()
+        let task = a.programs[i].task
+        let data = Cocoa.available(handle)
+        let length = cast.Mac.data_length(data)
+        if length == 0 { // The end.
+            a.stop_program(plugin, id)
+            a.tell_heard(plugin, id, .Ended)
+            return
+        }
+        let bytes: Vec<u8> = Vec.zeroed_u8(length.to_u64())
+        cast.Mac.data_get(data, 0, length, mut bytes)
+        let lines = take_lines(mut a.programs[i].rest, bytes.view_of())
+        Cocoa.wait_for_data(handle)
+        for line in lines {
+            // What the plugin did about one line may have stopped the program.
+            let .Some(at) = program_at(a.programs, plugin, id) else { return }
+            if a.programs[at].task != task { return }
+            a.tell_heard(plugin, id, .Line(line.clone()))
+        }
+        return
+    }
+}
+
+/// Asks the plugins which keys they want to know about, and listens for them if there are any.
+priv fn App.watch_keys(mut a: App) needs { Everything } {
+    let wanted: Vec<Wish> = []
+    for p in mut a.plugins {
+        for hold in p.holds() { wanted.push(Wish { plugin: p.name.clone(), keys: hold.keys.clone(), id: hold.id.clone() }) }
+    }
+    a.holding.want(move wanted)
+    let needed = !a.holding.wanted.is_empty()
+    // Esc on an overlay also comes this way, but is no reason to ask for the permission.
+    let is_useful = needed || a.overlays.any({ o => o.is_shown })
+    if a.holding.tap is .Some(tap) {
+        Cocoa.enable_tap(tap, is_useful)
+        return
+    }
+    if !is_useful { return }
+    if !may_type(false) {
+        if needed && !a.has_asked_to_type {
+            a.has_asked_to_type = true
+            let _ = may_type(true)
+            a.say("To use a key that you hold, allow Bloodline under Accessibility")
+        }
+        return
+    }
+    // Keys that go down (10) and modifiers that change (12), only to listen.
+    let tap = Cocoa.create_tap(1, 0, 1, (1 << 10) | (1 << 12), a.tap_callback, 0) ?? return
+    let source = Cocoa.loop_source(0, tap, 0)
+    Cocoa.add_source(Cocoa.current_loop(), source, a.common_modes)
+    cast.Mac.release(source)
+    a.holding.tap = .Some(tap)
+}
+
+priv fn App.tapped(mut a: App, kind: u32, event: cast.Id) needs { Everything } {
+    let changes: Vec<Change> = []
+    match kind {
+        10 => {
+            // Not what we type ourselves, such as the words of the last recording. 41 is who posted it.
+            if Cocoa.event_field(event, 41) == Cocoa.process_id().to_i64() { return }
+            changes = a.holding.other_key()
+            if Cocoa.event_field(event, 9) == ESCAPE.to_i64() { a.dismiss() } // 9 is the key code.
+        }
+        12 => changes = a.holding.modifiers(Cocoa.event_flags(event))
+        // macOS turns a tap off that was slow to answer.
+        0xFFFF_FFFE | 0xFFFF_FFFF => { if a.holding.tap is .Some(tap) { Cocoa.enable_tap(tap, true) } }
+        _ => {}
+    }
+    for change in changes {
+        let wish = change.wish.clone()
+        let pressing = cast.Pressing { id: wish.id.clone(), press: change.press }
+        a.obey_unasked(wish.plugin, a.ask(wish.plugin, cast.HELD, cast.packed(pressing)))
+    }
+}
+
+/// Esc was pressed while an overlay is up. In the panel it has its own meaning.
+priv fn App.dismiss(mut a: App) needs { Everything } {
+    if a.panel.is_visible() { return }
+    let shown: Vec<Floating> = []
+    for o in a.overlays { if o.is_shown { shown.push(o.clone()) } }
+    for o in shown {
+        let event = cast.Happening { id: o.id.clone(), event: .KeyDown("escape") }
+        a.obey(o.plugin, a.ask(o.plugin, cast.INPUT, cast.packed(event)))
+    }
+}
+
 /// Starts every plugin over, and compiles the broken ones again.
 priv fn App.reload(mut a: App) needs { Everything } {
     a.hide()
     a.load_choices()
+    for name in [p.name.clone() for p in a.plugins] { a.forget(name) }
     a.plugins = []
     a.builder.failed = Map.new()
     a.refresh()

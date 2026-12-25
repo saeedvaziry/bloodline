@@ -1,0 +1,129 @@
+namespace dictation
+
+/// A speech model, or the small one that tells speech from noise. `helper/` runs them on this Mac.
+pub struct Model {
+    id: str
+    title: str
+    /// What it is good for.
+    about: str
+    file: str
+    repository: str
+    revision: str
+    bytes: u64
+    sha256: str
+    /// What it is told that it hears. Empty lets it find out.
+    language: str = ""
+}
+
+/// The speech models that can be picked. The first one is used until the user picks another.
+pub fn models() -> Vec<Model> {
+    [
+        Model {
+            id: "parakeet_unified_en",
+            title: "Parakeet Unified English",
+            about: "English, writes as you talk",
+            file: "parakeet-unified-en-0.6b-Q8_0.gguf",
+            repository: "handy-computer/parakeet-unified-en-0.6b-gguf",
+            revision: "7e948f21b7bdbac698d3318db9d350f1096f3b6c",
+            bytes: 731_357_568,
+            sha256: "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795",
+            language: "en",
+        }
+        Model {
+            id: "parakeet_v3",
+            title: "Parakeet v3",
+            about: "25 European languages",
+            file: "parakeet-tdt-0.6b-v3-Q8_0.gguf",
+            repository: "handy-computer/parakeet-tdt-0.6b-v3-gguf",
+            revision: "85ac09ea12fc4b1112fa76810059364bc6adc9de",
+            bytes: 739_508_576,
+            sha256: "5859f77944efcd8eafa23a6350731960b2b55b2203df51f319665c807d802cc7",
+        }
+        Model {
+            id: "whisper_large_v3_turbo",
+            title: "Whisper large-v3-turbo",
+            about: "Most languages",
+            file: "whisper-large-v3-turbo-Q8_0.gguf",
+            repository: "handy-computer/whisper-large-v3-turbo-gguf",
+            revision: "d222c9f621c1128299248f2ded4d8a1820519780",
+            bytes: 886_381_824,
+            sha256: "d5e65f2b0828802ae2c231673d31982cebe3a778c95d9494a9f3efee6bd17448",
+        }
+    ]
+}
+
+/// Comes with the first speech model.
+pub fn silence_model() -> Model {
+    Model {
+        id: "silero_vad",
+        title: "Silero VAD",
+        about: "Tells speech from noise",
+        file: "silero-vad-v6.2-F32.gguf",
+        repository: "handy-computer/silero-vad-v6.2-gguf",
+        revision: "a9b2d61c20ae4ddf3644edb34969e8185a485448",
+        bytes: 1_241_056,
+        sha256: "0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6",
+    }
+}
+
+pub fn Model.url(m: Model) -> str { "https://huggingface.co/${m.repository}/resolve/${m.revision}/${m.file}" }
+
+/// Where this plugin puts models.
+pub fn folder() -> str needs { std.sys.Env } { "${cast.data_folder("dictation")}/models" }
+
+/// The VTT app keeps the same files here, so they need no second download.
+priv fn folders() -> Vec<str> needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    [folder(), "$home/Library/Application Support/VTT/Models"]
+}
+
+/// Where the model is, if all of it is there.
+pub fn Model.path(m: Model) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    for dir in folders() {
+        let path = "$dir/${m.file}"
+        if size_of(path) == m.bytes { return .Some(path) }
+    }
+    .None
+}
+
+pub fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat(path) ?? return 0
+    stat.len
+}
+
+pub fn model_of(id: str) -> Option<Model> {
+    for m in models() { if m.id == id { return .Some(m.clone()) } }
+    .None
+}
+
+/// The one to use: the one that the user picked, or else any that is there.
+pub fn ready_model(picked: str) -> Option<Model> needs { std.sys.Fs, std.sys.Env } {
+    if model_of(picked) is .Some(m) && m.path().is_some() { return .Some(m.clone()) }
+    for m in models() { if m.path().is_some() { return .Some(m.clone()) } }
+    .None
+}
+
+/// A shell script that gets the models into `dir`, one after the other. A file gets its name only once all of it is there
+/// and it is what we expect, so `path` never finds half of one. If that fails, `<file>.failed` is left.
+pub fn download_script(dir: str, wanted: Vec<Model>) -> str {
+    let last = wanted[wanted.len() - 1].file.clone()
+    let script = r#"mkdir -p "$d" && cd "$d" || exit 1
+rm -f "$last.failed"
+[ -f "$last.pid" ] && kill -0 "$(cat "$last.pid")" 2>/dev/null && exit 0
+echo $$ >"$last.pid"
+get() {
+    curl -fsSL --retry 3 -o "$2.part" "$1" &
+    trap "kill $! 2>/dev/null; rm -f '$2.part' '$last.pid'; exit 1" TERM
+    wait $! && [ "$(shasum -a 256 "$2.part" | cut -d' ' -f1)" = "$3" ] && mv "$2.part" "$2"
+}
+"#
+    let out = "d=${cast.quote(dir)}\nlast=${cast.quote(last)}\n$script"
+    for m in wanted { out.push("get ${cast.quote(m.url())} ${cast.quote(m.file)} ${m.sha256} || { rm -f \"$$last.pid\"; touch \"$$last.failed\"; exit 1; }\n") }
+    out.push("rm -f \"$$last.pid\"\n")
+    out
+}
+
+/// Stops the download of the model, if one runs.
+pub fn cancel_script(dir: str, m: Model) -> str {
+    "cd ${cast.quote(dir)} && kill \"$$(cat ${cast.quote("${m.file}.pid")})\""
+}

@@ -1,6 +1,7 @@
 namespace bloodline
 
-/// Compiles the plugins in `~/.config/bloodline/plugins`, one at a time, when their source changes.
+/// Compiles the plugins in `~/.config/bloodline/plugins`, one at a time, when their source changes. `scripts/build.sh`
+/// does the same for the plugins that come with the app: what one of those can bring, a user's can too.
 pub struct Builder {
     /// `~/.config/bloodline`
     config: str
@@ -20,6 +21,8 @@ pub enum Built { Nothing, Ready(Source), Failed(str) }
 
 pub fn Builder.library(b: Builder, s: Source) -> str { "${b.cache}/${s.name}-${s.stamp}.dylib" }
 pub fn Builder.log(b: Builder, name: str) -> str { "${b.cache}/$name.log" }
+/// `cast.Memory.folder`.
+pub fn Builder.files(b: Builder, s: Source) -> str { "${b.cache}/files/${s.name}-${s.stamp}" }
 
 /// The plugins the user has the source of.
 pub fn Builder.sources(b: Builder) -> Vec<Source> needs { std.sys.Fs } {
@@ -33,7 +36,8 @@ pub fn Builder.sources(b: Builder) -> Vec<Source> needs { std.sys.Fs } {
     found
 }
 
-/// Changes whenever a source file is saved, added or removed. `.None` if this is no package.
+/// Changes whenever a source file, or one of `files/` or `helper/`, is saved, added or removed. `.None` if this is
+/// no package.
 priv fn stamp_of(folder: str) -> Option<str> needs { std.sys.Fs } {
     let files = std.sys.Fs.list(folder) ?? return .None
     let is_package = false
@@ -46,7 +50,24 @@ priv fn stamp_of(folder: str) -> Option<str> needs { std.sys.Fs } {
         newest = std.num.max(newest, stat.modified.ns)
         count += 1
     }
+    for inner in ["files", "helper"] { look_through("$folder/$inner", mut count, mut newest) }
     if is_package { .Some("${cast.ABI}-$count-$newest") } else { .None }
+}
+
+/// Counts the files in `folder` and below, and notes when the newest was saved. Not the hidden ones, such as `.DS_Store`.
+priv fn look_through(folder: str, mut count: u64, mut newest: i64) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(folder) ?? return
+    for entry in entries {
+        if entry.name.starts_with(".") { continue }
+        let path = "$folder/${entry.name}"
+        if entry.kind == .Dir {
+            look_through(path, mut count, mut newest)
+            continue
+        }
+        let stat = std.sys.Fs.stat(path) ?? continue
+        newest = std.num.max(newest, stat.modified.ns)
+        count += 1
+    }
 }
 
 /// The name ends up in paths and in a shell script, so it has to be plain.
@@ -58,7 +79,8 @@ pub fn is_plugin_name(name: str) -> bool {
 }
 
 /// Each plugin is built on its own, so one with a mistake does not stop the others.
-/// $1 config folder, $2 cache folder, $3 name, $4 the library to make
+/// $1 config folder, $2 cache folder, $3 name, $4 the library to make, $5 the folder for what it brings.
+/// `helper/build.sh` gets the folder to put its programs in, and one that stays from one build to the next.
 priv const SCRIPT: str = r#"
 mkdir -p "$2" && exec >"$2/$3.log" 2>&1 || exit 1
 PATH="$HOME/.blood/bin:$HOME/.local/blood:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -71,6 +93,13 @@ echo 'Workspace { members: ["kit", "plugins/*"] }' >"$stage/workspace.blood"
 rm -f "$stage/package.lock" # It pins the packages that plugins use besides the kit.
 if [ -f "$1/package.lock" ]; then cp "$1/package.lock" "$stage/" || exit 1; fi
 cd "$stage" && blood build "plugins/$3" --emit cdylib -o "$stage/new.dylib" || exit 1
+made="$stage/files"
+rm -rf "$made" && mkdir -p "$made" "$2/files" || exit 1
+if [ -d "$stage/plugins/$3/files" ]; then cp -R "$stage/plugins/$3/files/" "$made/" || exit 1; fi
+if [ -f "$stage/plugins/$3/helper/build.sh" ]; then
+    mkdir -p "$2/work/$3" && /bin/bash "$stage/plugins/$3/helper/build.sh" "$made" "$2/work/$3" || exit 1
+fi
+rm -rf "$2/files/$3"-* && mv "$made" "$5" || exit 1
 rm -f "$2/$3"-*.dylib
 mv "$stage/new.dylib" "$4"
 "#
@@ -78,7 +107,7 @@ mv "$stage/new.dylib" "$4"
 pub fn Builder.start(mut b: Builder, s: Source) needs { cast.Mac } {
     let task = make(cast.Mac.ns_task())
     let arguments = cast.Mac.array(cast.Mac.ns_array())
-    for word in ["-c", SCRIPT, "build", b.config.clone(), b.cache.clone(), s.name.clone(), b.library(s)] {
+    for word in ["-c", SCRIPT, "build", b.config.clone(), b.cache.clone(), s.name.clone(), b.library(s), b.files(s)] {
         cast.Mac.add_object(arguments, cast.ns(word))
     }
     cast.Mac.set_executable(task, cast.Mac.file_url(cast.Mac.ns_url(), cast.ns("/bin/sh")))

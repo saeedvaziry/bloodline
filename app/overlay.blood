@@ -1,0 +1,114 @@
+namespace bloodline
+
+/// The small canvas of a plugin near the bottom of the screen. The window is kept while the plugin is loaded.
+pub struct Floating {
+    plugin: str
+    id: str
+    width: f64
+    height: f64
+    window: cast.Id
+    view: cast.Id
+    is_shown: bool = false
+    /// When it was drawn. 0 is not since it was shown.
+    drawn_at: u64 = 0
+    /// When to draw it again, because it moves. 0 is not.
+    next_at: u64 = 0
+}
+
+/// From the bottom of what the Dock leaves free, and between two overlays.
+priv const ABOVE: f64 = 20.0
+priv const APART: f64 = 10.0
+
+pub fn App.show_overlay(mut a: App, plugin: str, id: str, wanted_width: f64, wanted_height: f64) needs { Everything } {
+    let width = std.num.clamp(wanted_width, 20.0, 800.0)
+    let height = std.num.clamp(wanted_height, 20.0, 300.0)
+    // The glass and its corners are made for one size.
+    let found = a.overlays.find_index { o => o.plugin == plugin }
+    let is_there = false
+    if found is .Some(at) {
+        is_there = a.overlays[at].width == width && a.overlays[at].height == height
+        if !is_there { a.drop_overlay(plugin) }
+    }
+    if !is_there {
+        let window = floating_panel(Cocoa.ns_panel())
+        Cocoa.set_ignores_mouse(window, true)
+        let view = make(a.panel.overlay_class)
+        let _ = set_glass(window, view, height / 2.0)
+        cast.Mac.release(view) // The window has it now.
+        a.overlays.push(Floating { plugin: plugin.clone(), id: id.clone(), width, height, window, view })
+    }
+    for i in 0..a.overlays.len() {
+        if a.overlays[i].plugin != plugin { continue }
+        a.overlays[i].id = id.clone()
+        if !a.overlays[i].is_shown {
+            a.overlays[i].is_shown = true
+            a.overlays[i].drawn_at = 0
+            a.place_overlays()
+            Cocoa.order_front(a.overlays[i].window)
+        }
+        Cocoa.redraw(a.overlays[i].view, true)
+    }
+}
+
+/// One above the other, in the middle of the screen with the mouse.
+priv fn App.place_overlays(a: App) needs { Cocoa } {
+    let area = active_area()
+    let y = area.y + ABOVE
+    for o in a.overlays {
+        if !o.is_shown { continue }
+        place(o.window, Rect { x: area.x + (area.width - o.width) / 2.0, y, width: o.width, height: o.height })
+        y += o.height + APART
+    }
+}
+
+pub fn App.hide_overlay(mut a: App, plugin: str) needs { Cocoa } {
+    for o in mut a.overlays {
+        if o.plugin != plugin || !o.is_shown { continue }
+        o.is_shown = false
+        o.next_at = 0
+        Cocoa.order_out(o.window, .None)
+    }
+}
+
+/// Also lets go of the window.
+pub fn App.drop_overlay(mut a: App, plugin: str) needs { Cocoa, cast.Mac } {
+    a.hide_overlay(plugin)
+    for o in a.overlays { if o.plugin == plugin { cast.Mac.release(o.window) } }
+    a.overlays.retain { o => o.plugin != plugin }
+}
+
+/// Has the plugin fill the overlay with this view, and shows that.
+pub fn App.draw_overlay(mut a: App, view: cast.Id) needs { Everything } {
+    for i in 0..a.overlays.len() {
+        if a.overlays[i].view != view || !a.overlays[i].is_shown { continue }
+        let shown = a.overlays[i].plugin.clone()
+        let now = std.sys.Clock.now()
+        let passed = if a.overlays[i].drawn_at == 0 { 0.0 } else { (now - a.overlays[i].drawn_at).to_f64() / 1_000_000_000.0 }
+        a.overlays[i].drawn_at = now
+        a.overlays[i].next_at = 0
+        let on = cast.Canvas { width: a.overlays[i].width, height: a.overlays[i].height, passed }
+        let frame = cast.Frame { id: a.overlays[i].id.clone(), on }
+        let answer: Option<cast.Canvas> = .None
+        for p in mut a.plugins { if p.name == shown { answer = p.draw(frame) } }
+        let .Some(canvas) = move answer else {
+            a.broken_overlay = shown.clone() // A window cannot close while it draws.
+            a.wake(0.001)
+            return
+        }
+        a.panel.load_icons(canvas)
+        for shape in canvas.shapes { a.panel.draw_shape(shape) }
+        if canvas.moves {
+            a.overlays[i].next_at = now + 16_000_000
+            a.wake(0.016)
+        }
+    }
+}
+
+/// Draws the overlays that move, when it is time.
+pub fn App.move_overlays(mut a: App, now: u64) needs { Cocoa } {
+    for o in mut a.overlays {
+        if o.next_at == 0 || now < o.next_at { continue }
+        o.next_at = 0
+        Cocoa.redraw(o.view, true)
+    }
+}

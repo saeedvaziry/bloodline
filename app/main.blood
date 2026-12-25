@@ -23,18 +23,37 @@ pub extern service Callbacks {
     @c_symbol("bloodline_downloaded") fn downloaded() -> std.ffi.CFn<fn(cast.Id, u64, cast.Id, cast.Id, cast.Id) -> ()>;
     @c_symbol("bloodline_download_ended") fn download_ended() -> std.ffi.CFn<fn(cast.Id, u64, cast.Id, cast.Id, u64) -> ()>;
     @c_symbol("bloodline_yes") fn yes() -> std.ffi.CFn<fn(cast.Id, u64) -> bool>;
+    @c_symbol("bloodline_heard") fn heard() -> std.ffi.CFn<fn(cast.Id, u64, cast.Id) -> ()>;
+    @c_symbol("bloodline_tapped") fn tapped() -> std.ffi.CFn<fn(u64, u32, cast.Id, u64) -> cast.Id>;
+    @c_symbol("bloodline_draw_overlay") fn draw_overlay() -> std.ffi.CFn<fn(cast.Id, u64, f64, f64, f64, f64) -> ()>;
 }
 
 /// The Objective-C classes that AppKit needs from us.
 @derive(Copy)
-pub struct Classes { app: cast.Id, delegate: cast.Id, panel: cast.Id, box: cast.Id, frame: cast.Id, list: cast.Id, menu: cast.Id }
-
-pub fn main() {
-    provide { Cocoa, cast.Mac, Callbacks, std.sys.Host } { start() }
+pub struct Classes {
+    app: cast.Id
+    delegate: cast.Id
+    panel: cast.Id
+    box: cast.Id
+    frame: cast.Id
+    list: cast.Id
+    menu: cast.Id
+    overlay: cast.Id
 }
 
-priv fn start() needs { Cocoa, cast.Mac, Callbacks, std.sys.Env, std.sys.Fs } {
+pub fn main() {
+    provide { std.Unsafe } { provide { Cocoa, cast.Mac, Callbacks, Dl, std.sys.Host } { start() } }
+}
+
+/// CoreFoundation knows its common modes by this one string and not by its text, so it cannot be one that we make.
+priv fn common_modes() -> cast.Id needs { Dl, std.Unsafe } {
+    let variable = Dl.dlsym(std.u64.MAX - 1, c"kCFRunLoopCommonModes") // Looks everywhere.
+    cast.Id.from_address(std.ffi.Ptr<u64>.from_raw(variable).read())
+}
+
+priv fn start() needs { Cocoa, cast.Mac, Callbacks, Dl, std.Unsafe, std.sys.Env, std.sys.Fs } {
     let pool = Cocoa.pool_push()
+    let _ = Cocoa.signal(13, 1) // Writing to a program that has quit must not end us (SIGPIPE, ignored).
     let classes = register_classes()
     // The first call decides the class of the one app object.
     let app = Cocoa.shared_application(classes.app)
@@ -50,8 +69,11 @@ priv fn start() needs { Cocoa, cast.Mac, Callbacks, std.sys.Env, std.sys.Fs } {
         toast: Toast.new(classes),
         builder,
         built_in: "$resources/plugins",
+        built_in_files: "$resources/files",
         usage_file: "$home/.config/bloodline/usage",
         choices_file: "$home/.config/bloodline/settings.json",
+        tap_callback: Callbacks.tapped().raw(),
+        common_modes: common_modes(),
         updater: start_updater(),
     }
     Cocoa.set_delegate(app, delegate)
@@ -90,6 +112,7 @@ priv fn register_classes() -> Classes needs { Cocoa, Callbacks } {
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"applicationDidFinishLaunching:"), Callbacks.launched().raw(), c"v@:@")
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"applicationShouldHandleReopen:hasVisibleWindows:"), Callbacks.reopened().raw(), c"B@:@B")
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"tick:"), Callbacks.tick().raw(), c"v@:@")
+    let _ = Cocoa.add_method(delegate, Cocoa.sel(c"heard:"), Callbacks.heard().raw(), c"v@:@")
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"frame:"), Callbacks.frame().raw(), c"v@:@")
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"controlTextDidChange:"), Callbacks.typed().raw(), c"v@:@")
     let _ = Cocoa.add_method(delegate, Cocoa.sel(c"control:textView:doCommandBySelector:"), Callbacks.command().raw(), c"B@:@@:")
@@ -126,7 +149,11 @@ priv fn register_classes() -> Classes needs { Cocoa, Callbacks } {
     let _ = Cocoa.add_method(menu, Cocoa.sel(c"mouseDown:"), Callbacks.clicked_menu().raw(), c"v@:@")
     Cocoa.register_class(menu)
 
-    Classes { app, delegate, panel, box, frame, list, menu }
+    let overlay = Cocoa.new_class(box, c"BloodlineOverlay", 0)
+    let _ = Cocoa.add_method(overlay, Cocoa.sel(c"drawRect:"), Callbacks.draw_overlay().raw(), c"v@:{CGRect={CGPoint=dd}{CGSize=dd}}")
+    Cocoa.register_class(overlay)
+
+    Classes { app, delegate, panel, box, frame, list, menu, overlay }
 }
 
 /// Lends the app state to one event. An event that arrives while another is being handled, such as
@@ -301,6 +328,24 @@ priv fn use_event(event: cast.Id) -> bool needs { Everything, std.Unsafe } {
 priv fn pass_on(app: cast.Id, command: u64, event: cast.Id) needs { Cocoa } {
     let parent = Parent { object: app.address(), class: Cocoa.ns_application().address() }
     Cocoa.super_event(mut parent, command, event)
+}
+
+/// A program of a plugin wrote something, or quit.
+@c_fn("bloodline_heard")
+pub fn on_heard(this: cast.Id, command: u64, notification: cast.Id) {
+    provide { std.Unsafe } { provide { std.sys.Host, Cocoa, cast.Mac, Dl, Call } { let _ = send(.Heard(notification)) } }
+}
+
+/// The event tap: every key that is pressed in any app, while a plugin wants to know about held ones.
+@c_fn("bloodline_tapped")
+pub fn on_tapped(proxy: u64, kind: u32, event: cast.Id, context: u64) -> cast.Id {
+    provide { std.Unsafe } { provide { std.sys.Host, Cocoa, cast.Mac, Dl, Call } { let _ = send(.Tapped(kind, event)) } }
+    event
+}
+
+@c_fn("bloodline_draw_overlay")
+pub fn on_draw_overlay(this: cast.Id, command: u64, x: f64, y: f64, width: f64, height: f64) {
+    provide { std.Unsafe } { provide { std.sys.Host, Cocoa, cast.Mac, Dl, Call } { let _ = send(.DrawOverlay(this)) } }
 }
 
 /// No view is under the mouse, so the click goes to the one below.

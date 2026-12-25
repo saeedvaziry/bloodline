@@ -28,6 +28,14 @@ pub service Plugin {
     /// Runs when the user presses a key or the mouse on the canvas `id`, which is then drawn again. `out` works as in
     /// `tick`: the canvas stays unless it says otherwise.
     fn input(mut me: Memory, id: str, event: Input, mut out: Reply) {}
+    /// Keys that the plugin wants to know about while they are held, in any app: push-to-talk. Asked a few times a second,
+    /// so keep it quick. Push nothing while there is no use for them, because the user has to allow Bloodline under
+    /// Accessibility for this, and is asked as soon as there is one.
+    fn holds(mut me: Memory, mut out: Vec<Hold>) {}
+    /// Runs when a key of `holds` goes down or up. `out` works as in `tick`.
+    fn held(mut me: Memory, id: str, press: Press, mut out: Reply) {}
+    /// Runs for each line that a program of `Reply.start` writes, and when it ends. `out` works as in `tick`.
+    fn heard(mut me: Memory, id: str, got: Heard, mut out: Reply) {}
 }
 
 /// What the plugin remembers between calls. Gone when it is reloaded.
@@ -43,6 +51,9 @@ pub struct Memory {
     settings: Map<str, str> = Map.new()
     /// Values by name: use `keep` and `kept`.
     values: Map<str, Vec<u8>> = Map.new()
+    /// Where what the plugin brings is: the files of its `files/`, and the programs that its `helper/build.sh` made.
+    /// `"${me.folder}/listen"`. Read only: it is made again when the plugin is built.
+    folder: str = ""
 }
 
 /// Remembers any value that has `@derive(bind.Pack)`, such as a whole game, until the plugin is reloaded.
@@ -115,6 +126,49 @@ pub fn Setting.current(s: Setting, wanted: str) -> str {
 @derive(bind.Pack)
 pub struct Hotkey { keys: str, id: str }
 
+/// A modifier key that counts while it is held: `"fn"`, `"rightalt"`, `"rightcmd"`, `"rightctrl"`, `"leftalt"` or
+/// `"alt"` (either one). It does not stop the key from doing what it does elsewhere.
+@derive(bind.Pack)
+pub struct Hold { keys: str, id: str }
+
+/// What happens to a key of `Plugin.holds`. After `Down` comes `Up`, or `Cancel` if another key was pressed with it: then
+/// the user meant a shortcut, such as `⌥←`.
+@derive(Copy, Eq, bind.Pack)
+pub enum Press { Down, Up, Cancel }
+
+/// A program that keeps running, and talks in lines of text: what it writes comes to `Plugin.heard`, and `Reply.send`
+/// writes to it. It is stopped when the plugin is reloaded and when Bloodline quits, and its input then ends.
+@derive(bind.Pack)
+pub struct Program {
+    /// Says which one it is, among those of this plugin.
+    id: str
+    /// The full path of the program. `Memory.folder` has those that the plugin builds.
+    path: str
+    arguments: Vec<str> = []
+}
+
+/// A line for the program `id`. It gets a new line at its end.
+@derive(bind.Pack)
+pub struct Line { id: str, text: str }
+
+@derive(bind.Pack)
+pub enum Heard {
+    /// Without its new line.
+    Line(str)
+    /// The program quit, or could not be started.
+    Ended
+}
+
+/// A small canvas near the bottom of the screen, on top of every app. It takes no clicks and no keyboard. `Plugin.draw`
+/// fills it, on glass that is as round as a capsule. While it is there, Esc comes to `Plugin.input` as `.KeyDown("escape")`,
+/// if the user allows Bloodline under Accessibility.
+@derive(bind.Pack)
+pub enum Overlay {
+    Keep
+    Show { id: str, width: f64, height: f64 }
+    Hide
+}
+
 /// One row in the list.
 @derive(bind.Pack)
 pub struct Item {
@@ -173,7 +227,7 @@ pub struct Action {
     icon: str = "bolt"
 }
 
-/// What `search`, `run`, `act`, `tick`, `fetched` and `input` answer.
+/// What `search`, `run`, `act`, `tick`, `fetched`, `input`, `held` and `heard` answer.
 @derive(bind.Pack)
 pub struct Reply {
     /// From `search`, the rows to add. From `run`, `act` and `tick`, rows to show instead of the current ones.
@@ -190,8 +244,10 @@ pub struct Reply {
     /// From `run`, `act` and `tick`: seconds until the next `tick`, once, whatever `Info.every` is. For work in
     /// small steps. 0 is not.
     again: f64 = 0.0
-    /// From `run`, `act` and `tick`: closes the panel and types this where the cursor is in the app in front. The clipboard
-    /// stays as it is. For short texts, such as an emoji. If the user has not allowed it yet, it is copied instead.
+    /// Types this where the cursor is. The clipboard stays as it is. For short texts, such as an emoji. From `run`, `act` and
+    /// `input`, the user picked it in the panel: that closes, and the text goes to the app in front. From `tick`, `fetched`,
+    /// `held` and `heard` it came by itself: while the panel is open, it goes into the search field, or is copied on a canvas.
+    /// To type into another app needs the user's permission, and until then the text is copied instead.
     insert: str = ""
     /// From `run`, `act` and `tick`: closes the panel and pastes what is on the clipboard into the app in front, as `⌘V` does.
     /// Put it there first, with `cast.copy`, `cast.copy_image` or `cast.copy_file`. It also stays there. If the user has not
@@ -203,6 +259,14 @@ pub struct Reply {
     /// From `run`, `act`, `tick`, `fetched` and `input`: shows the canvas with this `id` in place of the rows, and opens the
     /// panel or keeps it open. `Plugin.draw` fills it. Esc goes back to the rows.
     canvas: str = ""
+    /// Programs to stop, by `id`. From `run`, `act`, `tick`, `fetched`, `input`, `held` and `heard`, as `start`, `send` and
+    /// `overlay` too. In this order, so one can be stopped and started again, and a new one gets its first line right away.
+    stop: Vec<str> = []
+    /// Programs to start. One with the `id` of a program that runs already is not started again.
+    start: Vec<Program> = []
+    send: Vec<Line> = []
+    /// Shows or hides the overlay. There is one for each plugin.
+    overlay: Overlay = .Keep
 }
 
 /// An `https://` address to get. `id` says what it is for.
@@ -245,7 +309,7 @@ pub struct Theme {
 }
 
 /// Changes when plugins must be compiled again.
-pub const ABI: u32 = 13
+pub const ABI: u32 = 14
 
 /// The calls that go through `serve`.
 pub const VERSION: u32 = 0
@@ -267,6 +331,11 @@ pub const FETCHED: u32 = 11
 pub const DRAW: u32 = 12
 /// Its input is a packed `Happening`.
 pub const INPUT: u32 = 13
+pub const HOLDS: u32 = 14
+/// Its input is a packed `Pressing`.
+pub const HELD: u32 = 15
+/// Its input is a packed `Telling`.
+pub const HEARD: u32 = 16
 
 priv struct Session { me: Memory = Memory {}, reply: Vec<u8> = [] }
 
@@ -277,6 +346,8 @@ pub struct Known {
     dropdown: str = ""
     /// `.None` if the core cannot tell.
     settings: Option<Vec<Chosen>> = .None
+    /// `Memory.folder`.
+    folder: str = ""
 }
 
 /// What the user picked for a setting.
@@ -296,6 +367,12 @@ pub struct Frame { id: str, on: Canvas }
 
 @derive(bind.Pack)
 pub struct Happening { id: str, event: Input }
+
+@derive(bind.Pack)
+pub struct Pressing { id: str, press: Press }
+
+@derive(bind.Pack)
+pub struct Telling { id: str, got: Heard }
 
 pub fn packed<T: bind.Pack>(value: T) -> Vec<u8> {
     let out: Vec<u8> = []
@@ -322,6 +399,7 @@ pub fn picked(all: Vec<DropdownItem>, wanted: str) -> str {
 priv fn Memory.learn(mut me: Memory, input: [u8]) needs { Plugin } {
     let known = unpacked<Known>(input) ?? Known {}
     me.pins = known.pins.clone()
+    me.folder = known.folder.clone()
     let info = Plugin.info()
     me.dropdown = picked(info.dropdown, known.dropdown)
     me.settings = Map.new()
@@ -384,9 +462,22 @@ pub fn serve(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 needs { Plu
             reply.then = .Stay
             if unpacked<Happening>(input) is .Some(h) { Plugin.input(mut s.me, h.id, h.event, mut reply) }
         }
+        HOLDS => {
+            let holds: Vec<Hold> = []
+            Plugin.holds(mut s.me, mut holds)
+            s.reply = packed(holds)
+        }
+        HELD => {
+            reply.then = .Stay
+            if unpacked<Pressing>(input) is .Some(p) { Plugin.held(mut s.me, p.id, p.press, mut reply) }
+        }
+        HEARD => {
+            reply.then = .Stay
+            if unpacked<Telling>(input) is .Some(t) { Plugin.heard(mut s.me, t.id, t.got, mut reply) }
+        }
         _ => {}
     }
-    if op == SEARCH || op == RUN || op == TICK || op == ACT || op == FETCHED || op == INPUT {
+    if op == SEARCH || op == RUN || op == TICK || op == ACT || op == FETCHED || op == INPUT || op == HELD || op == HEARD {
         s.reply = packed(reply)
     }
     let n = s.reply.len()

@@ -1,0 +1,309 @@
+namespace dictation
+
+/// Hold a key, talk, let go, and the words are typed where the cursor is. A speech model on this Mac writes them down, so
+/// nothing is sent anywhere. `helper/` is the program that does that, `talk.blood` what the key means, and `models.blood`
+/// the models.
+layer Dictation: cast.Plugin needs { cast.Mac, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    fn info() -> cast.Info {
+        cast.Info {
+            name: "Dictation",
+            commands: [
+                cast.Item { id: "open", title: "Dictation", subtitle: "dictation", icon: "mic" }
+                cast.Item { id: "talk", title: "Start or Stop Dictation", subtitle: "Dictation", icon: "waveform" }
+            ],
+            keyword: "dictation",
+            settings: [
+                cast.Setting {
+                    id: "key",
+                    title: "Hold to Talk",
+                    icon: "keyboard",
+                    choices: [
+                        cast.DropdownItem { id: "fn", title: "Fn (Globe)" }
+                        cast.DropdownItem { id: "rightalt", title: "Right Option" }
+                        cast.DropdownItem { id: "alt", title: "Either Option" }
+                        cast.DropdownItem { id: "rightcmd", title: "Right Command" }
+                        cast.DropdownItem { id: "rightctrl", title: "Right Control" }
+                        cast.DropdownItem { id: OFF.clone(), title: "Off" }
+                    ],
+                }
+                cast.Setting {
+                    id: "lock",
+                    title: "Double-Tap to Keep Recording",
+                    icon: "lock",
+                    choices: [cast.DropdownItem { id: "on", title: "On" }, cast.DropdownItem { id: OFF.clone(), title: "Off" }],
+                }
+                cast.Setting {
+                    id: "model",
+                    title: "Speech Model",
+                    icon: "cpu",
+                    choices: [cast.DropdownItem { id: m.id.clone(), title: m.title.clone() } for m in models()],
+                }
+                cast.Setting {
+                    id: "sounds",
+                    title: "Dictation Sounds",
+                    icon: "speaker.wave.2",
+                    choices: [cast.DropdownItem { id: "on", title: "On" }, cast.DropdownItem { id: OFF.clone(), title: "Off" }],
+                }
+            ],
+        }
+    }
+
+    /// The key is only watched once there is a model, so that nobody is asked for a permission for nothing.
+    fn holds(mut me: cast.Memory, mut out: Vec<cast.Hold>) {
+        let key = me.setting("key")
+        if key == OFF || ready_model(me.setting("model")).is_none() { return }
+        out.push(cast.Hold { keys: if key.is_empty() { "fn" } else { key }, id: "talk" })
+    }
+
+    fn held(mut me: cast.Memory, id: str, press: cast.Press, mut out: cast.Reply) {
+        let talk = talk_of(me)
+        let order = talk.press(press, std.sys.Clock.now(), me.setting("lock") != OFF)
+        obey(mut me, mut talk, order, mut out)
+        me.keep("talk", talk)
+    }
+
+    fn heard(mut me: cast.Memory, id: str, got: cast.Heard, mut out: cast.Reply) {
+        let talk = talk_of(me)
+        match got {
+            .Line(line) => take_line(mut me, mut talk, line, mut out)
+            .Ended => {
+                me.vars.remove("model")
+                if talk.mode != .Idle {
+                    talk.mode = .Idle
+                    out.overlay = .Hide
+                    out.toast = "Dictation stopped working"
+                }
+            }
+        }
+        me.keep("talk", talk)
+    }
+
+    fn draw(mut me: cast.Memory, id: str, mut out: cast.Canvas) { paint(talk_of(me), mut out) }
+
+    /// Esc while the overlay is up.
+    fn input(mut me: cast.Memory, id: str, event: cast.Input, mut out: cast.Reply) {
+        if !(event is .KeyDown(_)) { return }
+        let talk = talk_of(me)
+        if talk.mode == .Idle { return }
+        talk.mode = .Idle
+        obey(mut me, mut talk, .Cancel, mut out)
+        me.keep("talk", talk)
+    }
+
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        if !query.starts_with("dictation ") { return }
+        rows(me, query[10..].trim().lower(), mut out)
+    }
+
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) {
+        if id == "open" {
+            out.query = .Some("dictation ")
+        } else if id == "talk" {
+            let talk = talk_of(me)
+            let order: Order = if talk.mode == .Idle { .Start } else { .Stop }
+            talk.mode = if order == .Start { .Locked } else { .Idle }
+            obey(mut me, mut talk, order, mut out)
+            me.keep("talk", talk)
+        } else if id.starts_with("get:") {
+            download(mut me, id[4..].clone(), mut out)
+        } else if id.starts_with("say:") {
+            out.insert = id[4..].clone()
+        }
+    }
+
+    fn tick(mut me: cast.Memory, mut out: cast.Reply) {
+        let .Some(m) = model_of(me.vars.lookup("getting") ?? "") else { return }
+        if m.path().is_some() {
+            me.vars.remove("getting")
+            out.toast = "${m.title} is ready"
+        } else if std.sys.Fs.exists("${folder()}/${m.file}.failed") ?? false {
+            me.vars.remove("getting")
+            out.toast = "Could not download ${m.title}"
+        } else {
+            out.again = 0.5
+        }
+        out.then = .Search
+    }
+
+    fn actions(mut me: cast.Memory, id: str, mut out: Vec<cast.Action>) {
+        if id.starts_with("say:") {
+            out.push(cast.Action { id: "copy", title: "Copy", icon: "doc.on.doc" })
+            out.push(cast.Action { id: "forget", title: "Delete from History", icon: "trash" })
+        } else if id.starts_with("get:") && me.vars.contains("getting") {
+            out.push(cast.Action { id: "cancel", title: "Cancel the Download", icon: "xmark" })
+        }
+    }
+
+    fn act(mut me: cast.Memory, id: str, action: str, mut out: cast.Reply) {
+        if action == "copy" {
+            cast.copy(id[4..].clone())
+            out.toast = "Copied"
+            return
+        }
+        if action == "forget" {
+            me.items.retain { item => item.id != id }
+        } else if action == "cancel" && model_of(id[4..].clone()) is .Some(m) {
+            let _ = cast.shell(cancel_script(folder(), m))
+            me.vars.remove("getting")
+        }
+        out.then = .Search
+    }
+
+    fn preview(mut me: cast.Memory, id: str, mut out: cast.Preview) {
+        if !id.starts_with("say:") { return }
+        out.text = id[4..].clone()
+        for item in me.items {
+            // `score` holds when it was said.
+            if item.id == id { out.details.push(cast.Detail { label: "Said", value: cast.ago(cast.seconds() - item.score) }) }
+        }
+    }
+}
+
+priv const OFF: str = "off"
+
+/// How many of the last dictations are kept. Only in memory: what people say is private.
+priv const KEPT: u64 = 25
+
+priv fn talk_of(me: cast.Memory) -> Talk { me.kept<Talk>("talk") ?? Talk {} }
+
+/// Starts or ends a recording: tells the program, and shows that on the screen.
+priv fn obey(mut me: cast.Memory, mut talk: Talk, order: Order, mut out: cast.Reply) needs { cast.Mac, std.sys.Fs, std.sys.Env } {
+    match order {
+        .Nothing => {
+            if talk.mode == .Locked { out.overlay = show() } // It now has a lock.
+        }
+        .Start => {
+            let .Some(m) = ready_model(me.setting("model")) else {
+                talk.mode = .Idle
+                out.toast = "Download a speech model first"
+                out.query = .Some("dictation ")
+                return
+            }
+            // The program keeps its model loaded, so another model needs a new one.
+            if (me.vars.lookup("model") ?? m.id) != m.id { out.stop.push("listen") }
+            me.vars.insert("model", m.id.clone())
+            out.start.push(cast.Program { id: "listen", path: "${me.folder}/listen", arguments: arguments(m) })
+            out.send.push(cast.Line { id: "listen", text: "start" })
+            talk.levels = []
+            out.overlay = show()
+            play(me, "start")
+        }
+        .Stop => {
+            out.send.push(cast.Line { id: "listen", text: "stop" })
+            out.overlay = .Hide
+            play(me, "stop")
+        }
+        .Cancel => {
+            out.send.push(cast.Line { id: "listen", text: "cancel" })
+            out.overlay = .Hide
+            play(me, "cancel")
+        }
+    }
+}
+
+priv fn show() -> cast.Overlay { .Show { id: "wave", width: WIDTH, height: HEIGHT } }
+
+pub fn arguments(m: Model) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let out: Vec<str> = ["--model", m.path() ?? "", "--idle", "300"]
+    if silence_model().path() is .Some(path) {
+        out.push("--vad")
+        out.push(path.clone())
+    }
+    if !m.language.is_empty() {
+        out.push("--language")
+        out.push(m.language.clone())
+    }
+    out
+}
+
+priv fn play(me: cast.Memory, name: str) needs { cast.Mac } {
+    if me.setting("sounds") == OFF { return }
+    let _ = cast.shell("/usr/bin/afplay ${cast.quote("${me.folder}/$name.wav")}")
+}
+
+/// A line from the program. `helper/listen.m` says what there is.
+priv fn take_line(mut me: cast.Memory, mut talk: Talk, line: str, mut out: cast.Reply) needs { std.sys.Clock } {
+    if line.starts_with("level ") {
+        if talk.mode == .Idle { return }
+        talk.hear(std.num.parse_f64(line[6..]) ?? 0.0)
+        out.overlay = show()
+    } else if line.starts_with("text ") {
+        let text = line[5..].clone()
+        remember(mut me, text)
+        out.insert = text
+    } else if line.starts_with("error ") {
+        if talk.mode != .Idle {
+            talk.mode = .Idle
+            out.send.push(cast.Line { id: "listen", text: "cancel" })
+            out.overlay = .Hide
+        }
+        out.toast = line[6..].clone()
+    }
+}
+
+priv fn remember(mut me: cast.Memory, text: str) needs { std.sys.Clock } {
+    let id = "say:$text"
+    me.items.retain { old => old.id != id }
+    me.items.push(cast.Item { id, title: text.clone(), icon: "text.bubble", preview: true, score: cast.seconds() })
+    if me.items.len() > KEPT { me.items = me.items.slice(me.items.len() - KEPT, me.items.len()) }
+}
+
+/// The list of the keyword: what was said, the newest first, and the models that can be downloaded.
+priv fn rows(me: cast.Memory, wanted: str, mut out: cast.Reply) needs { std.sys.Fs, std.sys.Env } {
+    let age: i64 = 0
+    for i in 0..me.items.len() {
+        let said = me.items[me.items.len() - 1 - i].clone()
+        age += 1
+        if !said.title.lower().contains(wanted) { continue }
+        said.score = 1000 - age
+        out.items.push(move said)
+    }
+    let getting = me.vars.lookup("getting") ?? ""
+    let has_one = ready_model(me.setting("model")).is_some()
+    if has_one && out.items.is_empty() && wanted.is_empty() && getting.is_empty() {
+        out.items.push(cast.Item { id: "talk", title: "Start Dictation", subtitle: "Or hold the key and talk", icon: "waveform", score: 2000 })
+    }
+    let order: i64 = 0
+    for m in models() {
+        order += 1
+        if m.path().is_some() || !m.title.lower().contains(wanted) { continue }
+        let row = cast.Item {
+            id: "get:${m.id}",
+            title: "Download ${m.title}",
+            subtitle: "${cast.file_size(m.bytes)} · ${m.about}",
+            icon: "arrow.down.circle",
+            // Below what was said, but first while there is nothing else to do.
+            score: if has_one { -order } else { 1500 - order },
+        }
+        if m.id == getting {
+            let done = size_of("${folder()}/${m.file}.part")
+            row.title = "Downloading ${m.title}"
+            row.progress = .Some(done.to_f64() / m.bytes.to_f64())
+        }
+        out.items.push(move row)
+    }
+}
+
+/// Starts a download. `tick` watches it.
+priv fn download(mut me: cast.Memory, id: str, mut out: cast.Reply) needs { cast.Mac, std.sys.Fs, std.sys.Env } {
+    out.query = .Some("dictation ")
+    let .Some(m) = model_of(id) else { return }
+    if (me.vars.lookup("getting") ?? "") != "" {
+        out.toast = "One model at a time"
+        return
+    }
+    let wanted: Vec<Model> = []
+    if silence_model().path().is_none() { wanted.push(silence_model()) }
+    wanted.push(m.clone())
+    if !cast.shell(download_script(folder(), wanted)) {
+        out.toast = "Could not start the download"
+        return
+    }
+    me.vars.insert("getting", m.id.clone())
+    out.again = 0.5
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { std.sys.Host, cast.Mac, Dictation } { cast.serve(state, op, input, mut out) }
+}

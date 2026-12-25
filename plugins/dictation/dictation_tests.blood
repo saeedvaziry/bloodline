@@ -1,0 +1,95 @@
+namespace dictation
+
+priv fn listed(mut me: cast.Memory, query: str) -> Vec<cast.Item> needs { cast.Plugin } {
+    let out = cast.Reply {}
+    cast.Plugin.search(mut me, query, mut out)
+    out.items.clone()
+}
+
+priv fn heard(mut me: cast.Memory, line: str) -> cast.Reply needs { cast.Plugin } {
+    let out = cast.Reply { then: .Stay }
+    cast.Plugin.heard(mut me, "listen", .Line(line.clone()), mut out)
+    out
+}
+
+test "without a model there is no key to watch, only downloads" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Dictation } {
+        let me = cast.Memory {}
+        let holds: Vec<cast.Hold> = []
+        cast.Plugin.holds(mut me, mut holds)
+        assert holds.is_empty()
+        let rows = listed(mut me, "dictation ")
+        assert rows.len() == models().len() && rows[0].id == "get:parakeet_unified_en"
+        assert rows[0].score > rows[1].score
+        let started = cast.Reply {}
+        cast.Plugin.run(mut me, "talk", mut started)
+        assert started.toast == "Download a speech model first" && started.start.is_empty()
+    }
+}
+
+test "what was said is typed, listed the newest first and typed again" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Dictation } {
+        let me = cast.Memory {}
+        assert heard(mut me, "text Hello there").insert == "Hello there"
+        assert heard(mut me, "text Bye").insert == "Bye"
+        let _ = heard(mut me, "text Hello there")
+        let rows = listed(mut me, "dictation ")
+        assert rows[0].title == "Hello there" && rows[1].title == "Bye" && rows[0].score > rows[1].score
+        assert listed(mut me, "dictation by").len() == 1
+        let again = cast.Reply {}
+        cast.Plugin.run(mut me, rows[1].id, mut again)
+        assert again.insert == "Bye"
+        let done = cast.Reply {}
+        cast.Plugin.act(mut me, rows[1].id, "forget", mut done)
+        assert me.items.len() == 1 && done.then == .Search
+    }
+}
+
+test "only so much is remembered" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Dictation } {
+        let me = cast.Memory {}
+        for i in 0..40 { let _ = heard(mut me, "text number $i") }
+        assert me.items.len() == 25 && me.items[24].title == "number 39"
+    }
+}
+
+test "levels show only while it records, and an error ends the recording" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Dictation } {
+        let me = cast.Memory {}
+        assert heard(mut me, "level 0.5").overlay is .Keep
+        me.keep("talk", Talk { mode: .Holding })
+        assert heard(mut me, "level 0.5").overlay is .Show { .. }
+        let failed = heard(mut me, "error no microphone")
+        assert failed.overlay is .Hide
+        assert failed.toast == "no microphone" && failed.send[0].text == "cancel"
+        assert heard(mut me, "nothing").insert == ""
+    }
+}
+
+test "Esc throws away what is being recorded" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.Env.Empty, cast.Mac, Dictation } {
+        let me = cast.Memory { settings: Map.new() }
+        me.settings.insert("sounds", "off")
+        me.keep("talk", Talk { mode: .Locked })
+        let out = cast.Reply {}
+        cast.Plugin.input(mut me, "wave", .KeyDown("escape"), mut out)
+        assert out.overlay is .Hide
+        assert out.send[0].text == "cancel"
+        assert (me.kept<Talk>("talk") ?? Talk {}).mode == .Idle
+    }
+}
+
+test "the program is told where the models are and what it hears" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        let m = models()[0]
+        let words = arguments(m)
+        assert words[0] == "--model" && words.contains("--language") && !words.contains("--vad")
+        assert !arguments(models()[1]).contains("--language")
+    }
+}
+
+test "a download has its name only once it is checked, and keeps quotes in names apart" {
+    let script = download_script("/it's here", [silence_model(), models()[0].clone()])
+    assert script.starts_with("d='/it'\\''s here'\nlast='parakeet-unified-en-0.6b-Q8_0.gguf'\n")
+    assert script.contains("shasum -a 256") && script.contains(models()[0].sha256) && script.contains(silence_model().url())
+}

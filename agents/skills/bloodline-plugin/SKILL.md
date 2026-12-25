@@ -1,12 +1,13 @@
 ---
 name: bloodline-plugin
-description: Make, change or fix a plugin for Bloodline, the macOS launcher written in Blood. Use when the user wants Bloodline (or "my launcher") to do something new, such as a search, a command, a hotkey, a timer, a lookup or a theme, and when a task touches `~/.config/bloodline`.
+description: Make, change or fix a plugin for Bloodline, the macOS launcher written in Blood. Use when the user wants Bloodline (or "my launcher") to do something new, such as a search, a command, a hotkey, a push-to-talk key, a timer, an on-screen overlay, a lookup or a theme, and when a task touches `~/.config/bloodline`.
 ---
 
 # Bloodline plugins
 
 A plugin is a small Blood package in `~/.config/bloodline/plugins/<name>/`. Bloodline compiles it to native code when a file
-is saved and loads it within seconds. It runs inside the app, without a sandbox: it can call any macOS API.
+is saved and loads it within seconds. It runs inside the app, without a sandbox: it can call any macOS API. It can also bring files and
+programs of its own. The plugins that come with the app are made the same way, so yours can do all that they do.
 
 Blood is new and changes often. Do not write it from memory: read the `blood` skill next to this one, and
 `blood guide std`. Copy the patterns in [`examples/`](examples).
@@ -29,7 +30,7 @@ Never edit `kit/` or the skills: the app overwrites them when it starts.
 ## The files
 
 The folder, the package and the namespace have the same name: small letters, digits and `_`, starting with a letter. Keep every
-`.blood` file directly in the folder, because changes in subfolders are not noticed.
+`.blood` file directly in the folder, because changes in subfolders are not noticed, except in `files/` and `helper/`.
 
 `package.blood`:
 
@@ -81,6 +82,9 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 | `draw` | A canvas is open, up to 60 times a second | Stay under 5 milliseconds |
 | `input` | A key or the mouse is used on that canvas | The canvas is drawn again after it |
 | `tick` | Every `Info.every` seconds, also when the panel is closed | At most twice a second, unless `out.again` asks for more. Holds up the panel too |
+| `holds` | A few times a second | Which keys count while held. Quick. Push nothing while there is no use for them |
+| `held` | A key of `holds` goes down or up, in any app | `.Down`, then `.Up` or `.Cancel` |
+| `heard` | A program of `out.start` wrote a line, or ended | Quick, because there may be many lines a second |
 
 **Commands**
 - Rows that are always there go in `Info.commands`, not in `search`. The app finds them by title and lists them in its settings, where
@@ -156,7 +160,9 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 - The panel hides. Set `out.then` for something else: `.Stay`, `.Search` (stay and refresh the rows), `.Toggle`, `.Reload`, `.Update` (look for a new version of Bloodline), `.Quit`.
 - `out.query` changes the search text, and `out.items` replaces the rows, for a menu or an "are you sure". Either one keeps the
   panel open, and `out.then` is ignored.
-- `out.insert = "…"` closes the panel and types the text into the app in front, where the cursor is. The clipboard stays as it is. Keep it
+- `out.insert = "…"` closes the panel and types the text into the app in front, where the cursor is. The clipboard stays as it is. From
+  `tick`, `fetched`, `held` and `heard`, while the panel is open, it goes into the search field instead (on a canvas it is
+  copied): nobody picked a row. Keep it
   short, such as an emoji or an address. The user has to allow it once under Accessibility, and until then the app copies the text and says
   so. Do not type with `cast.shell` and `osascript`.
 - `out.paste = true` closes the panel and pastes what is on the clipboard into the app in front. Put it there first with `cast.copy`,
@@ -176,14 +182,54 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 - Give it the `id` of a command, so that the settings can show it. The user can change the keys there.
 - One that another app has taken does nothing, without an error. `alt+space` opens Bloodline.
 
+**Held keys** (push-to-talk)
+- `holds` pushes `cast.Hold { keys: "fn", id: "talk" }`. Keys are `fn`, `alt`, `leftalt`, `rightalt`, `rightcmd` and `rightctrl`. For
+  keys with a name or with modifiers, use a hotkey.
+- `held` gets `.Down`, then `.Up`. It gets `.Cancel` instead if another key was pressed with it: the user meant a shortcut, so throw away
+  what you started.
+- The user has to allow Bloodline under Accessibility. The app asks as soon as `holds` pushes something, so push only once the plugin is
+  set up, and let a setting turn it off.
+- A double tap or a long press is yours to work out, with `std.sys.Clock`. `talk.blood` does.
+
+**Programs that keep running**
+- `out.start.push(cast.Program { id: "tail", path: "/usr/bin/tail", arguments: ["-F", file] })` starts one, `out.send` writes a line to it,
+  `out.stop` ends it. Each line that it writes comes to `heard`. So does `.Ended`, also if it could not start, but not after `stop`.
+- They work from `run`, `act`, `tick`, `fetched`, `input`, `held` and `heard`, not from `search`. Starting one that runs already does
+  nothing, so start and send together whenever you need it.
+- Use it for work that goes on, or that would hold up the app. For a command that ends by itself, `cast.shell` is enough.
+- It is stopped when the plugin is reloaded and when Bloodline quits, and its input ends. It should quit then.
+
+**Files and programs of its own**
+- What is in the plugin's `files/` folder, such as sounds or pictures, is in `me.folder` when it runs: `"${me.folder}/done.wav"`.
+- `helper/build.sh` builds programs, in any language: what needs a C or Swift library, or must not hold up the app. Bloodline runs it
+  with `bash` each time it builds the plugin. `$1` is the folder to put the programs in, which becomes `me.folder`. `$2` is a folder that
+  stays from one build to the next, for downloads and what takes long to compile. Its output is in the plugin's log, and if it fails, so
+  does the plugin.
+  ```sh
+  set -e
+  xcrun clang -O2 "$(dirname "$0")/tick.c" -o "$1/tick"
+  ```
+- Start one with `cast.Program { id: "tick", path: "${me.folder}/tick" }`, as above.
+- The Mac has the Xcode command line tools: `xcrun clang` and `xcrun swiftc`. For anything else, such as `cmake`, check in the script and
+  say how to get it.
+- A program runs as a part of Bloodline, so macOS asks the user to give Bloodline what it needs, such as the microphone.
+- `me.folder` is made again with each build, so write nothing there: `cast.data_folder` is for that. It is empty in tests.
+
+**The overlay**
+- `out.overlay = .Show { id: "o", width: 140.0, height: 32.0 }` shows a small canvas at the bottom of the screen, on top of every app,
+  without taking the keyboard. `draw` fills it, on glass. `.Hide` takes it away. There is one for each plugin.
+- Each `.Show` draws it again. With `out.moves` in `draw` it moves by itself.
+- Esc comes to `input` as `.KeyDown("escape")`, if Bloodline is allowed under Accessibility. It takes no clicks.
+
 **Memory**
 - A plugin remembers only `me.items` (rows), `me.vars` (text by name) and what it gave to `me.keep(name, value)`, which takes any type with
   `@derive(bind.Pack)`. `me.kept<Game>(name)` gets it back. All of it is gone after a reload, a crash or a save of the source. Keep what
   matters in a file.
 
 **Replacing a built-in**
-- A plugin named `apps`, `calc`, `clipboard`, `emoji`, `gif`, `look`, `manage`, `party`, `system` or `web` replaces the one that comes with the app. Start from its
-  source in `examples/`, and delete the folder to go back.
+- A plugin named `apps`, `calc`, `clipboard`, `dictation`, `emoji`, `gif`, `look`, `manage`, `party`, `system` or `web` replaces the one that comes with the app. Start from its
+  source in `examples/`, and delete the folder to go back. For `dictation`, `examples/dictation-helper/` is its `helper/`, and its `files/`
+  are in `Bloodline.app/Contents/Resources/files/dictation`.
 - `look` holds the theme.
 
 ## Examples
@@ -201,6 +247,7 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 | [`gif.blood`](examples/gif.blood) | A grid of pictures from the web, a dropdown, a key that the user has to get, and problems with a request |
 | [`apps.blood`](examples/apps.blood) | Listing files, with their icons |
 | [`sketch.blood`](examples/sketch.blood) | A canvas that stands still, the mouse, and keeping a value between calls |
+| [`dictation.blood`](examples/dictation.blood) | A key that is held, a program that keeps running, the overlay, and large downloads. `talk.blood` has what the key means and how the overlay looks, `models.blood` the downloads, and `dictation-helper/` the program with its `build.sh` |
 | [`party.blood`](examples/party.blood) | A game on a canvas that moves, with a file for the best results. `game.blood` has its rules, `paint.blood` how it looks, and `run.blood`, `rain.blood`, `ice.blood` and `maps.blood` the levels |
 | [`look.blood`](examples/look.blood) | The theme |
 | [`manage.blood`](examples/manage.blood) | Writing files, a progress bar with an icon that spins, and controlling the app |

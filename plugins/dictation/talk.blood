@@ -1,0 +1,81 @@
+namespace dictation
+
+/// What the microphone is for right now.
+@derive(Copy, Eq, bind.Pack)
+pub enum Mode {
+    Idle
+    /// It records while the key is held.
+    Holding
+    /// It records until the key is pressed again.
+    Locked
+}
+
+/// What to do about a key.
+@derive(Copy, Eq)
+pub enum Order { Nothing, Start, Stop, Cancel }
+
+@derive(bind.Pack)
+pub struct Talk {
+    mode: Mode = .Idle
+    /// When the key was let go the last time, in nanoseconds. 0 is not.
+    released: u64 = 0
+    /// How loud it was, the newest at the end.
+    levels: Vec<f64> = []
+}
+
+/// Two taps that are let go within this time lock the recording on.
+priv const DOUBLE_TAP: u64 = 320_000_000
+
+/// How many levels the overlay shows.
+pub const BARS: u64 = 18
+
+/// Works out what a key means. `now` is in nanoseconds.
+pub fn Talk.press(mut t: Talk, press: cast.Press, now: u64, may_lock: bool) -> Order {
+    match press {
+        .Down => {
+            let order: Order = if t.mode == .Idle { .Start } else { .Stop }
+            t.mode = if order == .Start { .Holding } else { .Idle }
+            order
+        }
+        .Up => {
+            if t.mode != .Holding { return .Nothing }
+            if may_lock && t.released != 0 && now - t.released < DOUBLE_TAP {
+                t.released = 0
+                t.mode = .Locked
+                return .Nothing
+            }
+            t.released = now
+            t.mode = .Idle
+            .Stop
+        }
+        // A locked recording goes on: the key was not held for it.
+        .Cancel => {
+            if t.mode != .Holding { return .Nothing }
+            t.mode = .Idle
+            .Cancel
+        }
+    }
+}
+
+pub fn Talk.hear(mut t: Talk, level: f64) {
+    t.levels.push(level)
+    if t.levels.len() > BARS { t.levels = t.levels.slice(t.levels.len() - BARS, t.levels.len()) }
+}
+
+pub const WIDTH: f64 = 132.0
+pub const HEIGHT: f64 = 32.0
+
+/// The equalizer of the overlay. The newest level is in the middle, and the older ones go out to both sides.
+pub fn paint(t: Talk, mut out: cast.Canvas) {
+    let locked = t.mode == .Locked
+    let step: f64 = 5.0
+    let left = (out.width - BARS.to_f64() * step) / 2.0 + (if locked { 8.0 } else { 0.0 })
+    if locked { out.icon("lock.fill", cast.Area { x: left - 17.0, y: (out.height - 12.0) / 2.0, width: 12.0, height: 12.0 }, "") }
+    let middle = BARS / 2
+    for i in 0..BARS {
+        let age = if i < middle { (middle - 1 - i) * 2 } else { (i - middle) * 2 + 1 }
+        let level = if age < t.levels.len() { t.levels[t.levels.len() - 1 - age] } else { 0.0 }
+        let height = 3.0 + level * (out.height - 15.0)
+        out.rect(cast.Area { x: left + i.to_f64() * step, y: (out.height - height) / 2.0, width: 2.5, height }, 1.25, "")
+    }
+}

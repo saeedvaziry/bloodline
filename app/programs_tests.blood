@@ -1,0 +1,14 @@
+namespace bloodline
+
+test "lines are cut at new lines, also across pieces" {
+    let rest: Vec<u8> = []
+    assert take_lines(mut rest, std.bytes.of_str("level 0.5\ntex").view_of()) == ["level 0.5"]
+    assert take_lines(mut rest, std.bytes.of_str("t hé").view_of()).is_empty()
+    assert take_lines(mut rest, std.bytes.of_str("llo\n\n").view_of()) == ["text héllo", ""]
+    assert rest.is_empty()
+}
+
+test "a line that is no text is dropped" {
+    let rest: Vec<u8> = []
+    assert take_lines(mut rest, [0xFF, '\n', 'a', '\n']) == ["a"]
+}

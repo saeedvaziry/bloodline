@@ -1,0 +1,86 @@
+namespace bloodline
+
+/// A program that a plugin started and that still runs.
+pub struct Running {
+    plugin: str
+    id: str
+    task: cast.Id
+    /// What it reads from and writes to. They own the handles below.
+    input: cast.Id
+    output: cast.Id
+    /// Where we read, and the descriptor where we write.
+    from_it: cast.Id
+    to_it: i32
+    /// The start of a line that is not complete yet.
+    rest: Vec<u8> = []
+}
+
+@derive(Copy) @repr(C)
+pub struct Ready { fd: i32, events: i16, revents: i16 }
+
+/// A program that writes this much without a new line is not one that talks in lines.
+priv const LONGEST_LINE: u64 = 1_000_000
+
+/// Adds `data` to what is left from the last time, and takes out the lines that are complete. One that is no text is
+/// dropped.
+pub fn take_lines(mut rest: Vec<u8>, data: [u8]) -> Vec<str> {
+    let lines: Vec<str> = []
+    for byte in data {
+        if byte != '\n' {
+            if rest.len() < LONGEST_LINE { rest.push(byte) }
+            continue
+        }
+        let line = try std.bytes.to_str(rest.view_of())
+        if line is .Ok(text) { lines.push(text.clone()) }
+        rest.clear()
+    }
+    lines
+}
+
+/// Starts it, and has `observer` told with `heard:` when it writes something. `.None` if it cannot be started.
+pub fn start_program(plugin: str, p: cast.Program, observer: cast.Id) -> Option<Running> needs { Cocoa, cast.Mac } {
+    let task = make(cast.Mac.ns_task())
+    let arguments = cast.Mac.array(cast.Mac.ns_array())
+    for word in p.arguments { cast.Mac.add_object(arguments, cast.ns(word)) }
+    cast.Mac.set_executable(task, cast.Mac.file_url(cast.Mac.ns_url(), cast.ns(p.path)))
+    cast.Mac.set_arguments(task, arguments)
+    let input = Cocoa.retain(Cocoa.pipe(Cocoa.ns_pipe()))
+    let output = Cocoa.retain(Cocoa.pipe(Cocoa.ns_pipe()))
+    Cocoa.set_input(task, input)
+    Cocoa.set_output(task, output)
+    let error: u64 = 0
+    if !cast.Mac.launch(task, mut error) {
+        for object in [task, input, output] { cast.Mac.release(object) }
+        return .None
+    }
+    let from_it = Cocoa.reading_end(output)
+    let to_it = Cocoa.descriptor(Cocoa.writing_end(input))
+    let center = Cocoa.notification_center(Cocoa.ns_notification_center())
+    Cocoa.observe(center, observer, Cocoa.sel(c"heard:"), cast.ns("NSFileHandleDataAvailableNotification"), from_it)
+    Cocoa.wait_for_data(from_it)
+    .Some(Running { plugin: plugin.clone(), id: p.id.clone(), task, input, output, from_it, to_it })
+}
+
+/// Ends its input and the program itself, and lets go of it.
+pub fn Running.stop(r: Running, observer: cast.Id) needs { Cocoa, cast.Mac } {
+    let center = Cocoa.notification_center(Cocoa.ns_notification_center())
+    Cocoa.stop_observing(center, observer, cast.ns("NSFileHandleDataAvailableNotification"), r.from_it)
+    Cocoa.close_file(Cocoa.writing_end(r.input))
+    if Cocoa.is_running(r.task) { Cocoa.end_task(r.task) }
+    for object in [r.task, r.input, r.output] { cast.Mac.release(object) }
+}
+
+/// Writes one line to it. It is dropped if the program does not read, because waiting would stop the whole app.
+pub fn Running.write(r: Running, text: str) needs { Cocoa } {
+    let bytes = std.bytes.of_str("$text\n")
+    let ready = [Ready { fd: r.to_it, events: 4, revents: 0 }] // 4 is POLLOUT.
+    // A pipe with room takes this much at once.
+    if bytes.len() > 4096 || Cocoa.poll(mut ready, 1, 0) != 1 || ready[0].revents & 4 == 0 { return }
+    let _ = Cocoa.write(r.to_it, bytes.view_of())
+}
+
+/// Where the program with this `id` is in `all`.
+pub fn program_at(all: Vec<Running>, plugin: str, id: str) -> Option<u64> {
+    for i in 0..all.len() { if all[i].plugin == plugin && all[i].id == id { return .Some(i) } }
+    .None
+}

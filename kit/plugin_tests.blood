@@ -136,3 +136,33 @@ test "an item keeps its motion and what is at its right on the way to the core" 
     let .Some(plain) = unpacked<Item>(packed(Item { id: "b", title: "B" })) else { assert false; return }
     assert plain.motion == .Still && plain.accessory.is_none()
 }
+
+/// Wants one key, and says what happens to it and what its program says.
+layer Holder: Plugin {
+    fn info() -> Info { Info { name: "Holder" } }
+    fn holds(mut me: Memory, mut out: Vec<Hold>) { out.push(Hold { keys: "fn", id: "talk" }) }
+    fn held(mut me: Memory, id: str, press: Press, mut out: Reply) {
+        if press != .Down { return }
+        out.start.push(Program { id: "p", path: "${me.folder}/cat", arguments: ["-u"] })
+        out.send.push(Line { id: "p", text: id.clone() })
+        out.overlay = .Show { id: "o", width: 100.0, height: 30.0 }
+    }
+    fn heard(mut me: Memory, id: str, got: Heard, mut out: Reply) {
+        out.toast = if got is .Line(line) { "$id $line" } else { "$id ended" }
+    }
+}
+
+test "a plugin says which keys it wants, and hears about them and its programs" {
+    provide { Holder } {
+        let state = started(Known { folder: "/f" })
+        let holds = asked<Vec<Hold>>(state, HOLDS, "") ?? []
+        assert holds.len() == 1 && holds[0].keys == "fn"
+        let down = asked<Reply>(state, HELD, packed(Pressing { id: "talk", press: .Down })) ?? Reply {}
+        assert down.then == .Stay && down.start[0].arguments == ["-u"] && down.send[0].text == "talk"
+        assert down.start[0].path == "/f/cat"
+        assert down.overlay is .Show { .. }
+        let line = asked<Reply>(state, HEARD, packed(Telling { id: "p", got: .Line("hi") })) ?? Reply {}
+        assert line.toast == "p hi" && line.then == .Stay && line.overlay is .Keep
+        assert (asked<Reply>(state, HEARD, packed(Telling { id: "p", got: .Ended })) ?? Reply {}).toast == "p ended"
+    }
+}

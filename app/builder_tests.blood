@@ -33,6 +33,27 @@ test "sources are found, and change when a file does" {
     }
 }
 
+test "what a plugin brings along is part of its version" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("bloodline")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path().clone()
+        let b = Builder { config: root.clone(), cache: root.clone() }
+        std.sys.Fs.make_dir_all("$root/plugins/one/files/sounds")?
+        std.sys.Fs.make_dir_all("$root/plugins/one/helper")?
+        std.sys.write_text("$root/plugins/one/package.blood", "")?
+        let stamp = b.sources()[0].stamp.clone()
+        std.sys.write_text("$root/plugins/one/files/.DS_Store", "")?
+        assert b.sources()[0].stamp == stamp
+        std.sys.write_text("$root/plugins/one/files/sounds/a.wav", "")?
+        let second = b.sources()[0].stamp.clone()
+        assert second != stamp
+        std.sys.write_text("$root/plugins/one/helper/build.sh", "")?
+        assert b.sources()[0].stamp != second
+        assert b.files(b.sources()[0]).starts_with("$root/files/one-")
+    }
+}
+
 test "plugin authors get the kit and the skills, and keep their own notes" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/app/kit")?

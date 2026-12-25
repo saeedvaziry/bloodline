@@ -115,6 +115,7 @@ pub extern service Cocoa {
     @objc("stringValue") fn text(field: cast.Id) -> cast.Id;
     @objc("currentEditor") fn editor(field: cast.Id) -> Option<cast.Id>;
     @objc("moveToEndOfDocument:") fn move_to_end(editor: cast.Id, sender: Option<cast.Id>);
+    @objc("insertText:") fn insert_text(editor: cast.Id, text: cast.Id);
     @objc("setPlaceholderString:") fn set_placeholder(field: cast.Id, text: cast.Id);
     @objc("setFont:") fn set_font(field: cast.Id, font: cast.Id);
     @objc("setBordered:") fn set_bordered(field: cast.Id, on: bool);
@@ -261,6 +262,37 @@ pub extern service Cocoa {
     fn system_hotkeys(mut out: u64) -> i32 = "CopySymbolicHotKeys";
     @objc("objectForKey:") fn value(dictionary: cast.Id, key: cast.Id) -> Option<cast.Id>;
     @objc("intValue") fn number(value: cast.Id) -> i32;
+
+    // Programs that plugins start
+    @objc_class("NSPipe") fn ns_pipe() -> cast.Id;
+    @objc("pipe") fn pipe(cls: cast.Id) -> cast.Id;
+    @objc("setStandardInput:") fn set_input(task: cast.Id, pipe: cast.Id);
+    @objc("setStandardOutput:") fn set_output(task: cast.Id, pipe: cast.Id);
+    @objc("fileHandleForReading") fn reading_end(pipe: cast.Id) -> cast.Id;
+    @objc("fileHandleForWriting") fn writing_end(pipe: cast.Id) -> cast.Id;
+    @objc("fileDescriptor") fn descriptor(handle: cast.Id) -> i32;
+    @objc("closeFile") fn close_file(handle: cast.Id);
+    @objc("availableData") fn available(handle: cast.Id) -> cast.Id;
+    @objc("waitForDataInBackgroundAndNotify") fn wait_for_data(handle: cast.Id);
+    @objc("terminate") fn end_task(task: cast.Id);
+    @objc_class("NSNotificationCenter") fn ns_notification_center() -> cast.Id;
+    @objc("defaultCenter") fn notification_center(cls: cast.Id) -> cast.Id;
+    @objc("addObserver:selector:name:object:") fn observe(center: cast.Id, observer: cast.Id, action: u64, name: cast.Id, object: cast.Id);
+    @objc("removeObserver:name:object:") fn stop_observing(center: cast.Id, observer: cast.Id, name: cast.Id, object: cast.Id);
+    @objc("object") fn subject(notification: cast.Id) -> cast.Id;
+    fn poll(mut fds: [Ready], count: u32, timeout: i32) -> i32 = "poll";
+    fn write(fd: i32, bytes: [u8]) -> i64 = "write";
+    fn signal(number: i32, handler: u64) -> u64 = "signal";
+
+    // Keys that are held, in any app
+    fn create_tap(place: u32, at: u32, options: u32, events: u64, callback: u64, context: u64) -> Option<cast.Id> = "CGEventTapCreate";
+    fn enable_tap(tap: cast.Id, on: bool) = "CGEventTapEnable";
+    fn loop_source(allocator: u64, port: cast.Id, order: i64) -> cast.Id = "CFMachPortCreateRunLoopSource";
+    fn current_loop() -> cast.Id = "CFRunLoopGetMain";
+    fn add_source(run_loop: cast.Id, source: cast.Id, mode: cast.Id) = "CFRunLoopAddSource";
+    fn event_flags(event: cast.Id) -> u64 = "CGEventGetFlags";
+    fn event_field(event: cast.Id, field: u32) -> i64 = "CGEventGetIntegerValueField";
+    fn process_id() -> i32 = "getpid";
 
     // Global hotkeys
     fn event_target() -> u64 = "GetEventDispatcherTarget";

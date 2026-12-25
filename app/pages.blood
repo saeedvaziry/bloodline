@@ -468,15 +468,15 @@ priv fn App.toggle_pin(mut a: App, row: Row) needs { Everything } {
 }
 
 /// What to tell a plugin about what the user did with it, packed.
-pub fn App.known_of(a: App, plugin: str) -> Vec<u8> {
+pub fn App.known_of(a: App, plugin: str, folder: str) -> Vec<u8> {
     let pins: Option<Vec<str>> = if a.is_choices_broken { .None } else { .Some(a.choices.pins(plugin)) }
     let settings: Option<Vec<cast.Chosen>> = if a.is_choices_broken { .None } else { .Some(a.choices.chosen(plugin)) }
-    cast.packed(cast.Known { pins, dropdown: a.choices.picked(plugin), settings })
+    cast.packed(cast.Known { pins, dropdown: a.choices.picked(plugin), settings, folder: folder.clone() })
 }
 
 /// Tells every plugin what is new.
 priv fn App.tell_plugins(mut a: App) needs { Call } {
-    let all: Vec<Vec<u8>> = [a.known_of(p.name) for p in a.plugins]
+    let all: Vec<Vec<u8>> = [a.known_of(p.name, p.folder) for p in a.plugins]
     for i in 0..all.len() { a.plugins[i].tell(all[i].clone()) }
 }
 

@@ -1,0 +1,47 @@
+namespace dictation
+
+priv const SECOND: u64 = 1_000_000_000
+
+test "holding records, and letting go stops" {
+    let t = Talk {}
+    assert t.press(.Down, SECOND, true) == .Start && t.mode == .Holding
+    assert t.press(.Up, 3 * SECOND, true) == .Stop && t.mode == .Idle
+}
+
+test "two quick taps lock it, and the next press stops" {
+    let t = Talk {}
+    let _ = t.press(.Down, SECOND, true)
+    let _ = t.press(.Up, SECOND + 50_000_000, true)
+    let _ = t.press(.Down, SECOND + 150_000_000, true)
+    assert t.press(.Up, SECOND + 200_000_000, true) == .Nothing && t.mode == .Locked
+    assert t.press(.Cancel, 2 * SECOND, true) == .Nothing && t.mode == .Locked
+    assert t.press(.Down, 9 * SECOND, true) == .Stop && t.mode == .Idle
+    assert t.press(.Up, 9 * SECOND + 1, true) == .Nothing
+}
+
+test "without the lock a second tap is only a tap" {
+    let t = Talk {}
+    let _ = t.press(.Down, SECOND, false)
+    let _ = t.press(.Up, SECOND + 1, false)
+    let _ = t.press(.Down, SECOND + 2, false)
+    assert t.press(.Up, SECOND + 3, false) == .Stop
+}
+
+test "a shortcut with the key throws the recording away" {
+    let t = Talk {}
+    let _ = t.press(.Down, SECOND, true)
+    assert t.press(.Cancel, SECOND + 1, true) == .Cancel && t.mode == .Idle
+}
+
+test "the overlay has a bar for each level, and a lock when it is locked" {
+    let t = Talk { mode: .Holding }
+    for i in 0..40 { t.hear(1.0) }
+    assert t.levels.len() == BARS
+    let out = cast.Canvas { width: WIDTH, height: HEIGHT }
+    paint(t, mut out)
+    assert out.shapes.len() == BARS
+    t.mode = .Locked
+    let locked = cast.Canvas { width: WIDTH, height: HEIGHT }
+    paint(t, mut locked)
+    assert locked.shapes.len() == BARS + 1
+}

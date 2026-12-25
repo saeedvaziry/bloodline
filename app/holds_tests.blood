@@ -1,0 +1,55 @@
+namespace bloodline
+
+priv const RIGHT_ALT: u64 = 0x80040
+priv const LEFT_ALT: u64 = 0x80020
+priv const FN: u64 = 0x800000
+
+priv fn holding(keys: str) -> Holding {
+    let h = Holding {}
+    h.want([Wish { plugin: "p", keys: keys.clone(), id: "talk" }])
+    h
+}
+
+priv fn presses(changes: Vec<Change>) -> Vec<cast.Press> { [c.press for c in changes] }
+
+test "a key goes down and up" {
+    let h = holding("fn")
+    assert presses(h.modifiers(FN)) == [cast.Press.Down]
+    assert h.modifiers(FN).is_empty()
+    assert presses(h.modifiers(0)) == [cast.Press.Up]
+}
+
+test "only the side that was asked for counts" {
+    let h = holding("rightalt")
+    assert h.modifiers(LEFT_ALT).is_empty()
+    assert h.modifiers(0).is_empty()
+    assert presses(h.modifiers(RIGHT_ALT)) == [cast.Press.Down]
+}
+
+test "another key makes it a shortcut, and letting go says nothing more" {
+    let h = holding("alt")
+    let _ = h.modifiers(LEFT_ALT)
+    assert presses(h.other_key()) == [cast.Press.Cancel]
+    assert h.modifiers(0).is_empty()
+}
+
+test "another modifier cancels, and taking it away is no new press" {
+    let h = holding("alt")
+    let _ = h.modifiers(LEFT_ALT)
+    assert presses(h.modifiers(LEFT_ALT | 0x100000)) == [cast.Press.Cancel]
+    assert h.modifiers(LEFT_ALT).is_empty()
+}
+
+test "not with other modifiers, and not for a name that is no key" {
+    let with_shift = holding("alt")
+    assert with_shift.modifiers(LEFT_ALT | 0x20000).is_empty()
+    let no_key = holding("space")
+    assert no_key.modifiers(FN).is_empty()
+}
+
+test "a key that is not wanted any more is forgotten" {
+    let h = holding("fn")
+    let _ = h.modifiers(FN)
+    h.want([])
+    assert h.down.is_empty() && h.modifiers(0).is_empty()
+}

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Builds dist/Bloodline.app: the core, and each folder in plugins/ as a library.
-# Needs an Apple silicon Mac, the Xcode command line tools, and mise, which gets Blood and Sparkle.
+# Builds dist/Bloodline.app: the core, and each folder in plugins/ as a library. A plugin folder can also have `files/`,
+# and `helper/build.sh`, which builds programs of its own. The app does the same with the plugins of the user, so nothing
+# here may be only for ours.
+# Needs an Apple silicon Mac, the Xcode command line tools, cmake, and mise, which gets Blood and Sparkle.
 #   APP_VERSION            default: the one in packaging/Info.plist
 #   BUILD_NUMBER           has to go up with each release, default 1
 #   SIGN_IDENTITY          default: the Apple Development certificate, or ad-hoc if there is none
@@ -24,9 +26,22 @@ for folder in plugins/*/; do
     "$BLOOD" build "plugins/$name" --emit cdylib -o "build/plugins/$name.dylib"
 done
 
+# What each brings along, gathered as `app/builder.blood` does it.
+for folder in plugins/*/; do
+    name="$(basename "$folder")"
+    made="$PWD/build/files/$name"
+    rm -rf "$made"
+    mkdir -p "$made"
+    [[ ! -d "$folder/files" ]] || cp -R "$folder/files/" "$made/"
+    if [[ -f "$folder/helper/build.sh" ]]; then
+        mkdir -p "build/work/$name"
+        /bin/bash "$folder/helper/build.sh" "$made" "$PWD/build/work/$name"
+    fi
+done
+
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" \
-    "$RESOURCES/plugins" "$RESOURCES/kit" "$RESOURCES/agents" "$RESOURCES/licenses"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Helpers" \
+    "$RESOURCES/plugins" "$RESOURCES/files" "$RESOURCES/kit" "$RESOURCES/agents" "$RESOURCES/licenses"
 cp build/Bloodline "$APP/Contents/MacOS/"
 PLIST="$APP/Contents/Info.plist"
 cp packaging/Info.plist "$PLIST"
@@ -43,6 +58,20 @@ ditto "$SPARKLE_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framewo
 #     --minimum-deployment-target 14.0 --output-partial-info-plist /dev/null
 cp packaging/AppIcon.icns packaging/Assets.car "$RESOURCES/"
 for folder in plugins/*/; do cp "build/plugins/$(basename "$folder").dylib" "$RESOURCES/plugins/"; done
+# Apple wants programs in Helpers, so each leaves a link in its plugin's folder.
+for folder in plugins/*/; do
+    name="$(basename "$folder")"
+    ditto "build/files/$name" "$RESOURCES/files/$name"
+    for file in "$RESOURCES/files/$name"/*; do
+        if [[ -f "$file" && "$(file -b "$file")" == Mach-O* ]]; then
+            program="$name-$(basename "$file")"
+            mv "$file" "$APP/Contents/Helpers/$program"
+            ln -s "../../../Helpers/$program" "$file"
+        elif [[ "$file" == *.license ]]; then
+            mv "$file" "$RESOURCES/licenses/$(basename "$file" .license).txt"
+        fi
+    done
+done
 for file in kit/*.blood; do [[ "$file" == *_tests.blood ]] || cp "$file" "$RESOURCES/kit/"; done
 # For AI agents: our skill, with the source of every plugin here to learn from, and the skill that
 # comes with this version of Blood.
@@ -51,6 +80,9 @@ cp -R agents/ "$RESOURCES/agents/"
 mkdir -p "$SKILLS/bloodline-plugin/examples"
 for file in plugins/*/*.blood examples/*/*.blood; do
     [[ "$file" == */package.blood ]] || cp "$file" "$SKILLS/bloodline-plugin/examples/"
+done
+for folder in plugins/*/helper examples/*/helper; do
+    [[ ! -d "$folder" ]] || cp -R "$folder" "$SKILLS/bloodline-plugin/examples/$(basename "$(dirname "$folder")")-helper"
 done
 BLOOD="$(dirname "$(readlink -f "$BLOOD")")"
 [[ -f "$BLOOD/share/skill/SKILL.md" ]] || BLOOD="$(dirname "$BLOOD")"
@@ -73,6 +105,7 @@ SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
 "${SIGN[@]}" "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app"
 "${SIGN[@]}" "$SPARKLE"
 "${SIGN[@]}" "$RESOURCES"/plugins/*.dylib
+"${SIGN[@]}" --entitlements packaging/helper.entitlements "$APP"/Contents/Helpers/*
 "${SIGN[@]}" --entitlements packaging/entitlements.plist "$APP"
 codesign --verify --deep --strict "$APP"
 echo "Built $APP"

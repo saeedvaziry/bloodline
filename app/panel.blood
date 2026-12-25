@@ -10,6 +10,8 @@ pub struct Panel {
     list: cast.Id
     /// The dropdown, on top of the list. Hidden if there is none.
     menu: cast.Id
+    /// What shows the canvas of an overlay.
+    overlay_class: cast.Id
     theme: cast.Theme
     /// What the panel is made of. `.None` before macOS 26.
     glass: Option<cast.Id> = .None
@@ -63,7 +65,7 @@ pub fn Panel.new(classes: Classes, delegate: cast.Id) -> Panel needs { Cocoa, ca
     Cocoa.add_subview(box, list)
     Cocoa.add_subview(box, menu)
     Cocoa.set_hidden(menu, true)
-    let p = Panel { window, box, frame, field, list, menu, theme: cast.Theme {} }
+    let p = Panel { window, box, frame, field, list, menu, overlay_class: classes.overlay, theme: cast.Theme {} }
     p.set_theme(cast.Theme {})
     p
 }
@@ -117,6 +119,15 @@ priv fn Panel.focus(p: Panel) needs { Cocoa, cast.Mac } {
     let _ = Cocoa.focus(p.window, p.field)
     p.color_editor()
     p.put_cursor_last()
+}
+
+/// Types `text` where the cursor is in the search field, and gives the field the cursor if something else has it. False
+/// if it cannot have it.
+pub fn Panel.type_in(p: Panel, text: str) -> bool needs { Cocoa, cast.Mac } {
+    if Cocoa.editor(p.field).is_none() { p.focus() }
+    let editor = Cocoa.editor(p.field) ?? return false
+    Cocoa.insert_text(editor, cast.ns(text))
+    true
 }
 
 /// Focus and new text select everything, and the next key would replace it.

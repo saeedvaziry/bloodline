@@ -93,6 +93,13 @@ jobs:
           mise trust
           mise install
 
+      # transcribe.cpp takes minutes to compile, and only changes with the commit that the script pins.
+      - name: Cache transcribe.cpp
+        uses: actions/cache@v4
+        with:
+          path: build/work
+          key: transcribe-arm64-${{ hashFiles('plugins/dictation/helper/build.sh') }}
+
       - name: Test
         run: |
           mise exec -- blood check

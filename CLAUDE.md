@@ -17,7 +17,8 @@ feature, split it:
 - **Name it for what it does, not for who asked first.** Emoji needed `Reply.insert`, which types any text. It did not get a
   `paste_emoji`.
 - **The core knows no plugin by name.** No `if plugin == "clipboard"` in `app/`.
-- **Our plugins use only the API that users have.** If one needs a trick, the API lacks something: add it there.
+- **Our plugins use only the API that users have.** If one needs a trick, the API lacks something: add it there. The same goes for how
+  they are built: `scripts/build.sh` does nothing for a plugin of ours that `app/builder.blood` does not do for a user's.
 - **Make it the smallest thing that works for a second, different plugin.** Think of that plugin before you settle the shape. Do not
   add options that nobody uses yet.
 - **It costs nothing to those who do not use it.** New fields have a default, and new functions in `Plugin` have an empty body.

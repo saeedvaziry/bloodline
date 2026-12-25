@@ -10,11 +10,23 @@ pub extern service Call {
     @indirect fn call(plugin: u64, state: u64, op: u32, input: [u8], mut out: [u8]) -> u64;
 }
 
+/// One build of a plugin, to be loaded.
+pub struct Build {
+    name: str
+    stamp: str
+    /// The path of its library.
+    library: str
+    /// `cast.Memory.folder`.
+    folder: str
+}
+
 /// A plugin that is loaded.
 pub struct Plugin {
     name: str
     /// Which build of it this is.
     stamp: str
+    /// `cast.Memory.folder`.
+    folder: str
     entry: u64
     state: u64
     info: cast.Info
@@ -27,10 +39,10 @@ pub struct Plugin {
 
 /// Loads the library at `path`. `.None` if it is not a plugin for this version.
 /// A library is never unloaded, because its code may still be in use somewhere.
-pub fn Plugin.load(name: str, stamp: str, path: str, move known: Vec<u8>) -> Option<Plugin> needs { Dl, Call } {
+pub fn Plugin.load(b: Build, move known: Vec<u8>) -> Option<Plugin> needs { Dl, Call } {
     let library: u64 = 0
     provide { std.mem.Arena } {
-        let text = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return .None }
+        let text = std.ffi.CStr.from_str(b.library) catch { std.Malformed { .. } => return .None }
         library = Dl.dlopen(text, 2 | 4) // Now and local.
     }
     if library == 0 { return .None }
@@ -43,7 +55,7 @@ pub fn Plugin.load(name: str, stamp: str, path: str, move known: Vec<u8>) -> Opt
     let size = Call.call(entry, state, cast.INFO, "", mut none)
     let bytes = read(entry, state, size)
     let info = cast.unpacked<cast.Info>(bytes) ?? return .None
-    .Some(Plugin { name: name.clone(), stamp: stamp.clone(), entry, state, info, known })
+    .Some(Plugin { name: b.name.clone(), stamp: b.stamp.clone(), folder: b.folder.clone(), entry, state, info, known })
 }
 
 /// The row that the plugin always has with this id.
@@ -74,6 +86,11 @@ pub fn add_commands(mut rows: Vec<cast.Item>, commands: Vec<cast.Item>, query: s
 /// Asks the plugin something. `.None` if it crashed, and then it starts over.
 pub fn Plugin.ask(mut p: Plugin, op: u32, input: [u8]) -> Option<cast.Reply> needs { Call } {
     cast.unpacked<cast.Reply>(p.answer(op, input) ?? return .None)
+}
+
+/// The keys that the plugin wants to know about while they are held.
+pub fn Plugin.holds(mut p: Plugin) -> Vec<cast.Hold> needs { Call } {
+    cast.unpacked<Vec<cast.Hold>>(p.answer(cast.HOLDS, "") ?? return []) ?? []
 }
 
 /// What else can be done with the item `id`.

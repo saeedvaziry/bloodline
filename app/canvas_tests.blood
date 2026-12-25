@@ -30,7 +30,7 @@ priv fn new_sheet(width: i64, height: i64) -> cast.Id needs { Cocoa, cast.Mac, P
 
 priv fn no_window() -> Panel {
     let none = cast.Id.from_address(0)
-    Panel { window: none, box: none, frame: none, field: none, list: none, menu: none, theme: cast.Theme {} }
+    Panel { window: none, box: none, frame: none, field: none, list: none, menu: none, overlay_class: none, theme: cast.Theme {} }
 }
 
 /// How red, green and solid the sheet is at a place.
