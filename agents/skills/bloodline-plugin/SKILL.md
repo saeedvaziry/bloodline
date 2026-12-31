@@ -264,6 +264,7 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 | Read | For |
 |---|---|
 | [`system.blood`](examples/system.blood) | A list of commands, and a second Enter before something that cannot be undone |
+| [`coffee.blood`](examples/coffee.blood) | A command that turns something on and off, a program of macOS that runs meanwhile, and an icon in the menu bar that shows it |
 | [`web.blood`](examples/web.blood) | Opening links, and answers that depend on the query |
 | [`todo.blood`](examples/todo.blood) | Data in a JSON file, and an action |
 | [`define.blood`](examples/define.blood) | A web request with a loader, and reading JSON |

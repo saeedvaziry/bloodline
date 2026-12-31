@@ -1,0 +1,66 @@
+namespace coffee
+
+priv fn found(mut me: cast.Memory, query: str) -> Vec<cast.Item> needs { cast.Plugin } {
+    let out = cast.Reply {}
+    cast.Plugin.search(mut me, query, mut out)
+    out.items
+}
+
+priv fn in_bar(mut me: cast.Memory) -> u64 needs { cast.Plugin } {
+    let items: Vec<cast.BarItem> = []
+    cast.Plugin.bar(mut me, mut items)
+    items.len()
+}
+
+test "it turns on and off, and is in the menu bar while it is on" {
+    provide { Coffee } {
+        let me = cast.Memory {}
+        assert in_bar(mut me) == 0
+        let on = cast.Reply {}
+        cast.Plugin.run(mut me, "coffee", mut on)
+        assert on.start.len() == 1 && on.stop.is_empty() && in_bar(mut me) == 1
+        let off = cast.Reply {}
+        cast.Plugin.run(mut me, "coffee", mut off)
+        assert off.start.is_empty() && off.stop == [on.start[0].id.clone()] && in_bar(mut me) == 0
+    }
+}
+
+test "the menu in the menu bar turns it off" {
+    provide { Coffee } {
+        let me = cast.Memory {}
+        let out = cast.Reply {}
+        cast.Plugin.run(mut me, "coffee", mut out)
+        let menu: Vec<cast.Action> = []
+        cast.Plugin.actions(mut me, "coffee", mut menu)
+        assert menu.len() == 1
+        cast.Plugin.act(mut me, "coffee", menu[0].id, mut out)
+        assert out.stop.len() == 1 && in_bar(mut me) == 0
+    }
+}
+
+test "it is off when the program ends by itself" {
+    provide { Coffee } {
+        let me = cast.Memory {}
+        let out = cast.Reply {}
+        cast.Plugin.run(mut me, "coffee", mut out)
+        cast.Plugin.heard(mut me, "caffeinate", .Ended, mut out)
+        assert in_bar(mut me) == 0 && out.then == .Search
+    }
+}
+
+test "other words find it, and the row says when it is on" {
+    provide { Coffee } {
+        let me = cast.Memory {}
+        for query in ["caffeinate", "caff", "awake", "keep awake"] {
+            let rows = found(mut me, query)
+            assert rows.len() == 1 && rows[0].id == "coffee"
+        }
+        // The app has the command for these, or it is not what they mean.
+        for query in ["", "coffee", "toggle", "safari"] { assert found(mut me, query).is_empty() }
+        let out = cast.Reply {}
+        cast.Plugin.run(mut me, "coffee", mut out)
+        let rows = found(mut me, "coffee")
+        assert rows.len() == 1 && rows[0].icon == "cup.and.saucer.fill"
+        assert found(mut me, "safari").is_empty()
+    }
+}

@@ -58,6 +58,7 @@ These come with the app:
 | `calc` | `12*(3+4)/5`, `200 * 15%`, `2^10`. Enter copies the result |
 | `clipboard` | The texts and images you copied in the last 7 days, with a preview. Enter pastes one into the app you were in, and leaves it on the clipboard. Skips what password managers copy. `cb foo` searches it, `cb image` lists the images |
 | `system` | Lock, sleep, dark mode, empty the Trash, restart, shut down, log out |
+| `coffee` | "Toggle Coffee" keeps the Mac and its screen awake, until you turn it off or Bloodline quits. A cup in the menu bar shows that it is on, and a click on it turns it off. Closing the lid still lets a laptop sleep. `caffeinate` and `awake` find it too |
 | `web` | Opens links. Searches with `g`, `gh`, `yt`, `w` and `m`, or Google |
 | `manage` | Get Plugins, New Plugin, Open Plugins Folder, Reload Plugins, Reinstall Agent Kit, Check for Updates, About Bloodline, Quit. Typing `version` finds About too, which shows the version that runs |
 | `look` | The theme |

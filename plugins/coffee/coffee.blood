@@ -1,0 +1,76 @@
+namespace coffee
+
+/// Keeps the Mac and its screen awake until it is turned off, or until Bloodline quits. While it does, a cup is in the
+/// menu bar, and a click on that turns it off.
+layer Coffee: cast.Plugin {
+    fn info() -> cast.Info { cast.Info { name: "Coffee", commands: [row(false)] } }
+
+    fn search(mut me: cast.Memory, query: str, mut out: cast.Reply) {
+        let row = row(me.is_on())
+        if cast.score(query, row.title) is .Some(points) {
+            // The app has the command for this, but that does not know that it is on.
+            if !me.is_on() { return }
+            row.score = points
+        } else {
+            if query.len() < 3 { return }
+            row.score = cast.score_words(query, row.title, "caffeinate caffeine awake keep prevent sleep") ?? return
+        }
+        out.items.push(move row)
+    }
+
+    /// Also what a click in the menu bar does, because the item there has the same `id`.
+    fn run(mut me: cast.Memory, id: str, mut out: cast.Reply) { toggle(mut me, mut out) }
+
+    /// It ended, but not because of `run`.
+    fn heard(mut me: cast.Memory, id: str, got: cast.Heard, mut out: cast.Reply) {
+        if !(got is .Ended) || !me.is_on() { return }
+        let _ = me.vars.remove(ON)
+        out.toast = "Coffee stopped. This Mac can sleep again"
+        out.then = .Search
+    }
+
+    fn bar(mut me: cast.Memory, mut out: Vec<cast.BarItem>) {
+        if me.is_on() { out.push(cast.BarItem { id: TOGGLE.clone(), icon: "cup.and.saucer.fill" }) }
+    }
+
+    /// The menu in the menu bar. In the panel, Enter does the same.
+    fn actions(mut me: cast.Memory, id: str, mut out: Vec<cast.Action>) {
+        if me.is_on() { out.push(cast.Action { id: TOGGLE.clone(), title: "Turn Off Coffee", icon: "cup.and.saucer" }) }
+    }
+
+    fn act(mut me: cast.Memory, id: str, action: str, mut out: cast.Reply) { if me.is_on() { toggle(mut me, mut out) } }
+}
+
+/// The `id` of the command and of the item in the menu bar.
+priv const TOGGLE: str = "coffee"
+priv const PROGRAM: str = "caffeinate"
+/// In `Memory.vars` while the program runs.
+priv const ON: str = "on"
+
+priv fn cast.Memory.is_on(me: cast.Memory) -> bool { me.vars.contains(ON) }
+
+priv fn toggle(mut me: cast.Memory, mut out: cast.Reply) {
+    if me.is_on() {
+        let _ = me.vars.remove(ON)
+        out.stop.push(PROGRAM.clone())
+        out.toast = "Coffee is off. This Mac can sleep again"
+    } else {
+        me.vars.insert(ON.clone(), "yes")
+        // Awake for as long as `cat` runs. That ends with its input, so also if Bloodline crashes.
+        out.start.push(cast.Program { id: PROGRAM.clone(), path: "/usr/bin/caffeinate", arguments: ["-d", "-i", "/bin/cat"] })
+        out.toast = "Coffee is on. This Mac stays awake"
+    }
+}
+
+priv fn row(is_on: bool) -> cast.Item {
+    cast.Item {
+        id: TOGGLE.clone(), title: "Toggle Coffee", learn: true,
+        subtitle: if is_on { "On, Enter lets this Mac sleep again" } else { "Keep this Mac awake" },
+        icon: if is_on { "cup.and.saucer.fill" } else { "cup.and.saucer" },
+    }
+}
+
+@export("plugin")
+pub fn plugin(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 {
+    provide { Coffee } { cast.serve(state, op, input, mut out) }
+}
