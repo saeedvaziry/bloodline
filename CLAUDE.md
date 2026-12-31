@@ -36,12 +36,19 @@ In the report, say what the user gets and what plugins get.
 ## After every change
 
 1. `blood check`, `blood test` and `blood lint` are clean.
-2. Stop the running apps, and only then build: `pkill -x BloodlineDev` and `pkill -x Bloodline`, then `./scripts/build.sh`. A build under a
-   running app has failed to sign. The installed one is stopped too, because both answer to the same keys.
-3. If the build worked, `open "dist/Bloodline Dev.app"`.
+2. Stop the dev app, and only then build: `pkill -x BloodlineDev`, then `./scripts/build.sh`. A build under a running app has failed to
+   sign.
+3. If the build worked and `pgrep -x Bloodline` finds nothing, `open "dist/Bloodline Dev.app"`. If the production app runs, do not open the
+   dev build, because both answer to the same keys: say that it is ready.
+
+**Never quit the user's production app (`Bloodline`) to build or run a dev build on this Mac.** Only installing a published release may stop
+it, as described below.
 
 The dev build is an app of its own for macOS, with its own permissions. Never open a `RELEASE=1` build from `dist/`: it passes for the
 installed app, which then loses its permissions.
+
+**Never replace the app in `/Applications` with a dev build**, or with anything else built on this Mac. It is the user's production app: only
+a published release goes there, as described below.
 
 The user tries out the app in person: no VM. Say what you could not check.
 
