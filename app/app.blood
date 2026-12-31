@@ -85,6 +85,8 @@ pub struct App {
     is_popup_broken: bool = false
     /// Sparkle, in a build that updates itself.
     updater: Option<cast.Id> = .None
+    /// When to give memory that is no longer used back to macOS.
+    tidy_at: u64 = 0
     /// When to look at the source of the plugins again.
     next_refresh: u64 = 0
 }
@@ -101,7 +103,6 @@ pub enum Event {
     ModifiersChanged(cast.Id)
     Hotkey(u32)
     Draw
-    DrawFrame
     DrawMenu
     /// The screen is about to show a new picture. Only while a canvas moves.
     Frame
@@ -153,9 +154,12 @@ pub fn App.handle(mut a: App, event: Event) -> bool needs { Everything } {
             return false
         }
         .Hotkey(id) => a.press_hotkey(id)
-        .Draw => { if a.page.clone() is .Canvas(shown) { a.draw_canvas(shown) } else { a.draw() } }
+        .Draw => {
+            let drawing = a.panel.begin_drawing(std.sys.Clock.now()) ?? return true
+            if a.page.clone() is .Canvas(shown) { a.draw_canvas(shown) } else { a.draw() }
+            a.panel.end_drawing(drawing)
+        }
         .Frame => a.next_frame()
-        .DrawFrame => a.panel.draw_frame()
         .DrawMenu => { if a.menu() is .Some(menu) { a.panel.draw_menu(menu) } }
         .ClickedMenu(click) => a.click_menu(click)
         .Downloaded(task, file) => a.downloaded(task, file)
@@ -207,6 +211,8 @@ priv fn App.draw(mut a: App) needs { Everything } {
     if a.list.has_pane && key != a.preview_key {
         a.preview = a.ask_preview(a.list.rows[a.list.selected].clone()) ?? cast.Preview {}
         a.preview_key = key
+        // Reading a picture takes a lot of memory for a moment.
+        if !a.preview.image.is_empty() { a.tidy_at = std.num.min(a.tidy_at, std.sys.Clock.now() + 1_000_000_000) }
     }
     if !a.panel.load_pictures(a.list, a.preview) {
         a.is_unfinished = true
@@ -397,6 +403,11 @@ priv fn App.tick(mut a: App) needs { Everything } {
     }
     a.move_overlays(now)
     a.tick_bar(now)
+    a.panel.surfaces.rest(now)
+    if now >= a.tidy_at {
+        a.tidy_at = now + TIDY
+        let _ = Cocoa.give_back(0, 0)
+    }
     if a.fetch_at != 0 && now >= a.fetch_at {
         a.fetch_at = 0
         for w in std.mem.take(mut a.wanted) { a.fetch(w.plugin, w.fetch) }
@@ -440,6 +451,9 @@ priv fn App.tick(mut a: App) needs { Everything } {
     }
     a.search_again()
 }
+
+/// How often to give memory back, in nanoseconds. A plugin may have needed a lot while the panel was closed.
+priv const TIDY: u64 = 30_000_000_000
 
 /// Asks for one more tick of `plugin`, in between the usual ones.
 priv fn App.tick_again(mut a: App, plugin: str, seconds: f64) needs { Everything } {
@@ -509,6 +523,10 @@ priv fn App.open(mut a: App) needs { Everything } {
 pub fn App.hide(mut a: App) needs { Everything } {
     a.panel.hide()
     a.panel.forget_pictures() // They take a lot of memory.
+    a.list = List {}
+    a.preview = cast.Preview {}
+    a.preview_key = ""
+    a.tidy_at = std.sys.Clock.now() + 1_000_000_000 // macOS lets go of what was on the screen a moment later.
     a.web.cancel_pictures()
     a.wanted = []
     a.fetch_at = 0

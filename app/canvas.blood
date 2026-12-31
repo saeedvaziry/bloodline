@@ -159,7 +159,7 @@ pub fn color_of(text: str) -> cast.Id needs { Cocoa } {
     if wanted is .Ok(c) { Cocoa.rgb(colors, c.red, c.green, c.blue, c.alpha) } else { Cocoa.label_color(colors) }
 }
 
-pub fn Panel.draw_shape(p: Panel, shape: cast.Shape) needs { Cocoa, cast.Mac } {
+pub fn Panel.draw_shape(mut p: Panel, shape: cast.Shape) needs { Cocoa, cast.Mac } {
     match shape {
         .Box { area, radius, color } => {
             Cocoa.set_fill(color_of(color))
@@ -203,7 +203,7 @@ pub fn Panel.draw_shape(p: Panel, shape: cast.Shape) needs { Cocoa, cast.Mac } {
             } else if p.kept_symbol(icon, color, SYMBOL * scale) is .Some(kept) {
                 if kept is .Some(symbol) { draw_made_symbol(symbol, room) }
             } else {
-                draw_icon(icon, room, color_of(color), scale)
+                p.draw_icon(icon, room, color_of(color), scale)
             }
         }
     }

@@ -21,6 +21,13 @@ pub struct Panel {
     symbols: Map<str, Option<cast.Id>> = Map.new()
     /// Pictures from the web, by address.
     moving: Map<str, Moving> = Map.new()
+    /// The picture of the last preview, by its key in `pictures`.
+    previewed: str = ""
+    /// Emoji and the icons of files, by size and icon. `.None` for text that is no emoji.
+    icons: Map<str, Option<cast.Id>> = Map.new()
+    /// Loaded with the first emoji.
+    emoji: Option<EmojiFont> = .None
+    surfaces: Surfaces = Surfaces {}
 }
 
 /// The line under the rows. `note` is at the left, and `hints` are at the right.
@@ -43,7 +50,8 @@ pub const FOOT: f64 = 38.0
 priv const LIST_WIDTH: f64 = 280.0
 /// How long the line next to the list takes to appear.
 priv const LINE_FADE: f64 = 72.0
-/// The most pixels that pictures are kept with, for a row and for the preview.
+/// The most pixels that pictures are kept with, for a row, for a cell of a grid and for the preview.
+priv const TINY: i32 = 64
 priv const SMALL: i32 = 160
 priv const LARGE: i32 = 900
 /// How solid the color of the selected row is. Lower shows more of the panel through it.
@@ -63,6 +71,7 @@ pub fn Panel.new(classes: Classes, delegate: cast.Id) -> Panel needs { Cocoa, ca
     add_tracking(list)
     let box = make(classes.box)
     let frame = make(classes.frame)
+    Cocoa.set_wants_layer(frame, true)
     let menu = make(classes.menu)
     Cocoa.add_subview(box, field)
     Cocoa.add_subview(box, list)
@@ -88,6 +97,7 @@ pub fn Panel.set_theme(mut p: Panel, move theme: cast.Theme) needs { Cocoa, cast
     Cocoa.set_frame(p.frame, move Rect { x: around, y: around, width: area.width - around * 2.0, height: area.height - around * 2.0 })
     Cocoa.set_resizing(p.frame, FILL)
     Cocoa.add_subview(root, p.frame)
+    p.set_edge()
     // New glass takes the search field out of the window for a moment, and with that the keyboard away from it.
     if has_keys { p.focus() } else { p.color_editor() }
 }
@@ -115,6 +125,9 @@ pub fn Panel.set_query(p: Panel, text: str) needs { Cocoa, cast.Mac } {
 pub fn Panel.show(p: Panel) needs { Cocoa, cast.Mac } {
     if p.is_visible() { return }
     if p.glass is .Some(glass) { tint_glass(glass) }
+    p.set_edge() // The system may have changed mode.
+    Cocoa.redraw(p.list, true) // `hide` forgot what was on them.
+    Cocoa.redraw(p.menu, true)
     Cocoa.show(p.window, .None)
     p.focus()
 }
@@ -143,7 +156,11 @@ priv fn Panel.put_cursor_last(p: Panel) needs { Cocoa } {
 /// The next key then replaces what is typed.
 pub fn Panel.select_query(p: Panel) needs { Cocoa } { if Cocoa.editor(p.field) is .Some(editor) { Cocoa.select_all(editor, .None) } }
 
-pub fn Panel.hide(p: Panel) needs { Cocoa } { Cocoa.order_out(p.window, .None) }
+pub fn Panel.hide(mut p: Panel) needs { Cocoa, cast.Mac } {
+    Cocoa.order_out(p.window, .None)
+    for view in [p.list, p.menu] { if Cocoa.made_layer(view) is .Some(layer) { Cocoa.set_drawn(layer, .None) } }
+    p.surfaces.forget()
+}
 
 /// The gray text in the empty search field.
 pub fn Panel.set_placeholder(p: Panel, text: str) needs { Cocoa, cast.Mac } { Cocoa.set_placeholder(p.field, cast.ns(text)) }
@@ -186,7 +203,6 @@ pub fn Panel.layout(p: Panel, l: List, extra: Extra, menu: Option<Menu>) needs {
         Cocoa.set_hidden(p.field, has_canvas)
         if !has_canvas { p.focus() } // A hidden field loses the keyboard.
     }
-    Cocoa.redraw(p.frame, true)
     Cocoa.redraw(p.list, true)
 }
 
@@ -206,9 +222,15 @@ pub fn Panel.row_at(p: Panel, l: List, event: cast.Id) -> Option<u64> needs { Co
 /// False if some are still missing.
 pub fn Panel.load_pictures(mut p: Panel, l: List, preview: cast.Preview) -> bool needs { Cocoa, cast.Mac } {
     let wanted: Vec<str> = []
-    if l.has_pane && is_picture(preview.image) { wanted.push(picture_key(preview.image, LARGE)) }
+    let shown = if l.has_pane && is_picture(preview.image) { picture_key(preview.image, LARGE) } else { "" }
+    if shown != p.previewed {
+        // One is as large as all those of the rows.
+        let old = std.mem.replace(mut p.previewed, shown.clone())
+        p.forget_picture(old)
+    }
+    if !shown.is_empty() { wanted.push(shown) }
     for i in l.first..l.end(p.visible(l), 0) {
-        if is_picture(l.rows[i].item.icon) { wanted.push(picture_key(l.rows[i].item.icon, SMALL)) }
+        if is_picture(l.rows[i].item.icon) { wanted.push(picture_key(l.rows[i].item.icon, pixels_for(l))) }
     }
     wanted.retain { key => !p.pictures.contains(key) }
     if p.pictures.len() > 60 { p.forget_pictures() }
@@ -216,11 +238,20 @@ pub fn Panel.load_pictures(mut p: Panel, l: List, preview: cast.Preview) -> bool
     for key in wanted {
         if count == 2 { return false }
         count += 1
-        let size = if key.starts_with("$LARGE ") { LARGE } else { SMALL }
+        let size = if key.starts_with("$LARGE ") { LARGE } else { pixels_for(l) }
         let path = key[key.find("/") ?? 0..].clone()
         p.pictures.insert(key.clone(), load_picture(path, size))
     }
     true
+}
+
+/// Of the pictures of its rows.
+priv fn pixels_for(l: List) -> i32 { if l.columns == 0 { TINY } else { SMALL } }
+
+priv fn Panel.forget_picture(mut p: Panel, key: str) needs { cast.Mac } {
+    let found = p.pictures.lookup(key) ?? .None
+    if found is .Some(picture) { cast.Mac.release(picture) }
+    let _ = p.pictures.remove(key)
 }
 
 /// Loads a picture for `large_picture`, if it is not there yet.
@@ -237,6 +268,8 @@ pub fn Panel.forget_pictures(mut p: Panel) needs { cast.Mac } {
         if found is .Some(picture) { cast.Mac.release(picture) }
     }
     p.pictures = Map.new()
+    p.previewed = ""
+    p.forget_icons()
     p.forget_symbols()
     for address in p.moving.keys() { p.release_moving(address) }
     p.moving = Map.new()
@@ -266,16 +299,16 @@ priv fn Panel.forget_symbols(mut p: Panel) needs { cast.Mac } {
     p.symbols = Map.new()
 }
 
-/// A picture that is loaded, for a row or a cell.
-pub fn Panel.picture_of(p: Panel, icon: str) -> Option<cast.Id> {
+/// A picture that is loaded, for a row or a cell of `l`.
+pub fn Panel.picture_of(p: Panel, l: List, icon: str) -> Option<cast.Id> {
     if is_web(icon) { return (p.moving.lookup(icon) ?? return .None).bitmap }
-    p.pictures.lookup(picture_key(icon, SMALL)) ?? .None
+    p.pictures.lookup(picture_key(icon, pixels_for(l))) ?? .None
 }
 
 priv fn picture_key(path: str, pixels: i32) -> str { "$pixels $path" }
 
 /// `now` says how far everything is that moves.
-pub fn Panel.draw(p: Panel, l: List, foot: Option<Foot>, preview: cast.Preview, now: u64) needs { Cocoa, cast.Mac } {
+pub fn Panel.draw(mut p: Panel, l: List, foot: Option<Foot>, preview: cast.Preview, now: u64) needs { Cocoa, cast.Mac } {
     if foot is .Some(f) { p.draw_foot(f) }
     if l.columns > 0 {
         p.draw_grid(l, now)
@@ -288,13 +321,13 @@ pub fn Panel.draw(p: Panel, l: List, foot: Option<Foot>, preview: cast.Preview, 
         let row = l.rows[at].clone()
         if l.is_numbered && i < 9 { row.caps = ["⌘", "${i + 1}"] }
         if l.has_pane { row.item.subtitle = "" } // The title needs the room.
-        p.draw_row(row, i, at == l.selected, width, now)
+        p.draw_row(l, row, i, at == l.selected, width, now)
     }
     if l.has_pane && l.selected < l.rows.len() { p.draw_pane(l.rows[l.selected].item, preview) }
 }
 
 /// The preview of the selected row, right of the list.
-priv fn Panel.draw_pane(p: Panel, item: cast.Item, preview: cast.Preview) needs { Cocoa, cast.Mac } {
+priv fn Panel.draw_pane(mut p: Panel, item: cast.Item, preview: cast.Preview) needs { Cocoa, cast.Mac } {
     let all = Cocoa.bounds(p.list)
     let strong = Cocoa.label_color(Cocoa.ns_color())
     // It has no hard edge at the top, where nothing else ends.
@@ -332,7 +365,7 @@ priv fn Panel.draw_pane(p: Panel, item: cast.Item, preview: cast.Preview) needs 
         // Wraps at the width, and ends in "…" where the room ends.
         Cocoa.draw_long_text(cast.ns(text), move area, 1 | 32, wrapped(12.5, strong), .None)
     } else {
-        draw_icon(item.icon, Rect { x: left, y: area.y + area.height / 2.0 - 13.0, width, height: ICON }, Cocoa.with_alpha(strong, 0.4), 1.0)
+        p.draw_icon(item.icon, Rect { x: left, y: area.y + area.height / 2.0 - 13.0, width, height: ICON }, Cocoa.with_alpha(strong, 0.4), 1.0)
     }
 }
 
@@ -412,7 +445,7 @@ priv fn draw_tag(text: str, right: f64, middle: f64, color: cast.Id) -> f64 need
 
 priv fn tag_width(text: f64) -> f64 { std.num.max(text.ceil() + 11.0, CAP) }
 
-priv fn Panel.draw_row(p: Panel, row: Row, position: u64, selected: bool, width: f64, now: u64) needs { Cocoa, cast.Mac } {
+priv fn Panel.draw_row(mut p: Panel, l: List, row: Row, position: u64, selected: bool, width: f64, now: u64) needs { Cocoa, cast.Mac } {
     let item = row.item.clone()
     let colors = Cocoa.ns_color()
     let height = p.theme.row_height
@@ -427,9 +460,9 @@ priv fn Panel.draw_row(p: Panel, row: Row, position: u64, selected: bool, width:
     } else {
         begin_motion(item.motion, icon_area, now)
         if is_picture(item.icon) || is_web(item.icon) {
-            if p.picture_of(item.icon) is .Some(picture) { draw_picture(picture, icon_area, 5.0) }
+            if p.picture_of(l, item.icon) is .Some(picture) { draw_picture(picture, icon_area, 5.0) }
         } else {
-            draw_icon(item.icon, icon_area, strong, 1.0)
+            p.draw_icon(item.icon, icon_area, strong, 1.0)
         }
         end_motion(item.motion)
     }
@@ -442,7 +475,7 @@ priv fn Panel.draw_row(p: Panel, row: Row, position: u64, selected: bool, width:
     if !row.caps.is_empty() { right = draw_caps(row.caps, right, y + height / 2.0, strong) - 12.0 }
     if item.accessory is .Some(extra) {
         right -= ACCESSORY
-        draw_accessory(extra, Rect { x: right, y: y + (height - ACCESSORY) / 2.0, width: ACCESSORY, height: ACCESSORY }, weak, now)
+        p.draw_accessory(extra, Rect { x: right, y: y + (height - ACCESSORY) / 2.0, width: ACCESSORY, height: ACCESSORY }, weak, now)
         right -= 10.0
     }
     if item.progress is .Some(done) {
@@ -474,13 +507,13 @@ priv fn Panel.draw_row(p: Panel, row: Row, position: u64, selected: bool, width:
     if alias_width > 0.0 { let _ = draw_tag(row.alias, 58.0 + title_width + 9.0 + alias_width, y + height / 2.0, strong) }
 }
 
-priv fn draw_accessory(extra: cast.Accessory, area: Rect, color: cast.Id, now: u64) needs { Cocoa, cast.Mac } {
+priv fn Panel.draw_accessory(mut p: Panel, extra: cast.Accessory, area: Rect, color: cast.Id, now: u64) needs { Cocoa, cast.Mac } {
     if extra.motion == .Loader {
         draw_loader(area, color, 0.8, now)
         return
     }
     begin_motion(extra.motion, area, now)
-    draw_icon(extra.icon, area, color, 0.8)
+    p.draw_icon(extra.icon, area, color, 0.8)
     end_motion(extra.motion)
 }
 
@@ -527,17 +560,16 @@ pub fn Panel.draw_glass(p: Panel, area: Rect) needs { Cocoa, cast.Mac } {
 }
 
 /// A thin line around the panel in light mode, or it has no edge on a white window. Dark glass has
-/// enough of one by itself.
-pub fn Panel.draw_frame(p: Panel) needs { Cocoa, cast.Mac } {
-    if is_dark() { return }
-    let all = Cocoa.bounds(p.frame)
-    let glass = Rect { x: EDGE, y: EDGE, width: all.width - EDGE * 2.0, height: all.height - EDGE * 2.0 }
-    Cocoa.set_fill(Cocoa.with_alpha(Cocoa.black(Cocoa.ns_color()), 0.08))
-    Cocoa.fill(ring(glass, -0.5, 0.0, p.theme.radius))
+/// enough of one by itself. The border of a layer, because a drawing would take as much memory as the whole panel.
+priv fn Panel.set_edge(p: Panel) needs { Cocoa, cast.Mac } {
+    let layer = Cocoa.layer(p.frame)
+    Cocoa.set_corner_radius(layer, p.theme.radius + EDGE)
+    Cocoa.set_border(layer, if is_dark() { 0.0 } else { EDGE })
+    Cocoa.set_border_color(layer, Cocoa.layer_color(Cocoa.with_alpha(Cocoa.black(Cocoa.ns_color()), 0.08)))
 }
 
-/// How far the view with the edge reaches past the glass, which would cut the line off at the corners.
-priv const EDGE: f64 = 2.0
+/// How wide that line is. It is just outside of the glass.
+priv const EDGE: f64 = 0.5
 
 priv const EVEN_ODD: u64 = 1
 
@@ -583,25 +615,6 @@ pub fn is_symbol(icon: str) -> bool { !icon.is_empty() && icon.byte(0) < 128 && 
 
 /// The size in points of a symbol in a row.
 pub const SYMBOL: f64 = 16.0
-
-/// Draws a file's icon, an emoji or an SF Symbol in the middle of `area`. `scale` is 1.0 in a row.
-pub fn draw_icon(icon: str, area: Rect, color: cast.Id, scale: f64) needs { Cocoa, cast.Mac } {
-    if icon.is_empty() { return }
-    if icon.byte(0) >= 128 {
-        let font = attributes(20.0 * scale, 0.0, color)
-        let emoji = cast.ns(icon)
-        let size = Cocoa.text_size(emoji, font)
-        Cocoa.draw_text(emoji, move centered(area, size), font)
-        return
-    }
-    if is_symbol(icon) {
-        draw_symbol(icon, area, color, SYMBOL * scale)
-        return
-    }
-    let image = Cocoa.file_icon(cast.Mac.shared_workspace(cast.Mac.ns_workspace()), cast.ns(icon))
-    let everything = Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
-    Cocoa.draw_image(image, move centered(area, Size { width: ICON * scale, height: ICON * scale }), move everything, 2, 1.0, true, .None)
-}
 
 /// Draws an SF Symbol, or nothing if there is none with this name.
 pub fn draw_symbol(name: str, area: Rect, color: cast.Id, points: f64) needs { Cocoa, cast.Mac } {

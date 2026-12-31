@@ -1,5 +1,14 @@
 namespace cast
 
+test "the start of a file is read without the rest" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", "abcdef")?
+        assert std.bytes.to_str(first_bytes("/a", 3)?)? == "abc"
+        assert first_bytes("/a", 99)?.len() == 6
+        assert (try first_bytes("/b", 3)).is_err()
+    }
+}
+
 test "a private file is replaced as a whole" {
     provide { std.sys.MemFs } {
         write_private("/a", "one")?

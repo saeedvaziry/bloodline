@@ -1,0 +1,166 @@
+namespace bloodline
+
+// Emoji and the icons of files, drawn once on small pictures of our own. macOS keeps every emoji that it draws as text, decoded
+// and in full size, until the app quits.
+
+/// The font with the emoji, which has them as PNG pictures in a few sizes, the smallest first.
+pub struct EmojiFont {
+    font: cast.Id
+    glyphs: u64
+    /// Its `sbix` table. It is as large as the font, but on the disk and not in memory.
+    table: cast.Id
+    sizes: Vec<EmojiSize>
+}
+
+/// How many pixels an em has, and where its list of pictures starts in the table.
+@derive(Copy)
+pub struct EmojiSize { pixels: u64, at: u64 }
+
+priv const MOST_ICONS: u64 = 100
+
+/// `.None` if the font is not what we expect. Emoji are then drawn as text.
+pub fn emoji_font() -> Option<EmojiFont> needs { Cocoa, cast.Mac } {
+    let font = Cocoa.font_named(cast.ns("AppleColorEmoji"), 20.0, 0)
+    let table = Cocoa.font_table(font, 0x73626978, 0) ?? { // "sbix"
+        cast.Mac.release(font)
+        return .None
+    }
+    let sizes: Vec<EmojiSize> = []
+    for i in 0..std.num.min(number_at(table, 4, 4), 64) {
+        let at = number_at(table, 8 + i * 4, 4)
+        sizes.push(EmojiSize { pixels: number_at(table, at, 2), at })
+    }
+    sizes.sort_by { x, y => x.pixels.cmp(y.pixels) }
+    .Some(EmojiFont { font, glyphs: Cocoa.glyph_count(font).to_u64(), table, sizes })
+}
+
+/// A number of `size` bytes, the highest first. 0 after the end.
+pub fn number_at(data: cast.Id, at: u64, size: u64) -> u64 needs { cast.Mac } {
+    if at + size > cast.Mac.data_length(data).to_u64() { return 0 }
+    let bytes: Vec<u8> = Vec.zeroed_u8(size)
+    cast.Mac.data_get(data, at.to_i64(), size.to_i64(), mut bytes)
+    let number: u64 = 0
+    for b in bytes { number = number * 256 + b.to_u64() }
+    number
+}
+
+/// The picture of an emoji, with at least this many pixels if there is one. `.None` for what is not one emoji, and for the
+/// few that the font only has as the mirror image of another.
+pub fn EmojiFont.picture(f: EmojiFont, emoji: str, pixels: u64) -> Option<cast.Id> needs { Cocoa, cast.Mac } {
+    let glyph = f.glyph(emoji) ?? return .None
+    // Not every size has all of them.
+    for list in by_fit(f.sizes, pixels) {
+        // Where the picture starts is in a list, and it ends where the next one starts.
+        let start = list + number_at(f.table, list + 4 + glyph * 4, 4)
+        let end = list + number_at(f.table, list + 8 + glyph * 4, 4)
+        // Two numbers and the kind come first: "png ".
+        if end <= start + 8 || end > cast.Mac.data_length(f.table).to_u64() || number_at(f.table, start + 4, 4) != 0x706E6720 { continue }
+        return bitmap_in(Cocoa.part(f.table, move Range { from: start + 8, length: end - start - 8 }))
+    }
+    .None
+}
+
+/// Where the lists of pictures start, the best size first: the smallest that has this many pixels, larger ones, and then
+/// those that are too small, the largest first.
+pub fn by_fit(sizes: Vec<EmojiSize>, pixels: u64) -> Vec<u64> {
+    let found: Vec<u64> = [s.at for s in sizes if s.pixels >= pixels]
+    for i in 0..sizes.len() {
+        let s = sizes[sizes.len() - 1 - i]
+        if s.pixels < pixels { found.push(s.at) }
+    }
+    found
+}
+
+/// The picture that `data` is, not decoded yet.
+priv fn bitmap_in(data: cast.Id) -> Option<cast.Id> needs { Cocoa, cast.Mac } {
+    let options = uncached()
+    let source = cast.Mac.autorelease(Cocoa.source_of(data, options) ?? return .None)
+    let bitmap = Cocoa.source_image(source, 0, options)
+    if bitmap is .Some(found) { .Some(cast.Mac.autorelease(found)) } else { .None }
+}
+
+/// The number of the one glyph that `emoji` is made of, also if it is several characters, such as a flag.
+priv fn EmojiFont.glyph(f: EmojiFont, emoji: str) -> Option<u64> needs { Cocoa, cast.Mac } {
+    let look = Cocoa.dictionary(Cocoa.ns_dictionary())
+    Cocoa.put(look, f.font, cast.ns("NSFont"))
+    let text = cast.Mac.autorelease(Cocoa.init_styled(cast.Mac.alloc(Cocoa.ns_styled()), cast.ns(emoji), look))
+    let runs = Cocoa.line_runs(cast.Mac.autorelease(Cocoa.line_of(text)))
+    if Cocoa.count(runs) != 1 { return .None }
+    let run = Cocoa.at(runs, 0)
+    if Cocoa.run_length(run) != 1 { return .None }
+    // Another font steps in for what this one does not have.
+    let font = Cocoa.value(Cocoa.run_look(run), cast.ns("NSFont")) ?? return .None
+    if cast.text_of(Cocoa.font_name(font)) != "AppleColorEmoji" { return .None }
+    let glyphs: Vec<u16> = [0]
+    Cocoa.run_glyphs(run, 0, 1, mut glyphs)
+    let glyph = glyphs[0].to_u64()
+    if glyph == 0 || glyph >= f.glyphs { .None } else { .Some(glyph) }
+}
+
+/// How large macOS draws an emoji in text of this size: small ones are a little larger than the letters.
+pub fn emoji_side(points: f64) -> f64 { if points < 16.0 { points * 1.25 } else if points < 24.0 { points / 2.0 + 12.0 } else { points } }
+
+/// Draws a file's icon, an emoji or an SF Symbol in the middle of `area`. `scale` is 1.0 in a row.
+pub fn Panel.draw_icon(mut p: Panel, icon: str, area: Rect, color: cast.Id, scale: f64) needs { Cocoa, cast.Mac } {
+    if icon.is_empty() { return }
+    if is_symbol(icon) {
+        draw_symbol(icon, area, color, SYMBOL * scale)
+        return
+    }
+    let is_emoji = icon.byte(0) >= 128
+    let side = if is_emoji { emoji_side(20.0 * scale) } else { ICON * scale }
+    let everything = Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }
+    if p.small_icon(icon, side) is .Some(picture) {
+        let opacity: f64 = if is_emoji { Cocoa.opacity(color) } else { 1.0 }
+        Cocoa.draw_image(picture, move centered(area, Size { width: side, height: side }), move everything, 2, opacity, true, .None)
+    } else if is_emoji {
+        let font = attributes(20.0 * scale, 0.0, color)
+        let emoji = cast.ns(icon)
+        let size = Cocoa.text_size(emoji, font)
+        Cocoa.draw_text(emoji, move centered(area, size), font)
+    }
+}
+
+/// The small picture of an emoji or of a file's icon, which is made the first time. `.None` for text that is no emoji.
+priv fn Panel.small_icon(mut p: Panel, icon: str, side: f64) -> Option<cast.Id> needs { Cocoa, cast.Mac } {
+    let pixels = (side * 2.0).ceil().to_u64() // As sharp as a Retina screen.
+    let key = "$pixels $icon"
+    if p.icons.lookup(key) is .Some(kept) { return kept }
+    if p.icons.len() >= MOST_ICONS { p.forget_icons() }
+    let made: Option<cast.Id> = if icon.byte(0) >= 128 {
+        if p.emoji is .None { p.emoji = emoji_font() }
+        let picture: Option<cast.Id> = if p.emoji is .Some(font) { font.picture(icon, pixels) } else { .None }
+        if picture is .Some(bitmap) { on_small_picture(bitmap, pixels, false) } else { .None }
+    } else {
+        on_small_picture(Cocoa.file_icon(cast.Mac.shared_workspace(cast.Mac.ns_workspace()), cast.ns(icon)), pixels, true)
+    }
+    p.icons.insert(key, made)
+    made
+}
+
+/// Draws a `CGImage`, or an `NSImage` if `is_image`, on a new square picture. The caller owns that.
+priv fn on_small_picture(image: cast.Id, pixels: u64, is_image: bool) -> Option<cast.Id> needs { Cocoa, cast.Mac } {
+    let space = cast.Mac.autorelease(Cocoa.color_space(cast.ns(COLORS)) ?? return .None)
+    let canvas = cast.Mac.autorelease(Cocoa.new_canvas(0, pixels, pixels, 8, pixels * 4, space, CANVAS_LAYOUT) ?? return .None)
+    Cocoa.set_smoothness(canvas, 3) // The best.
+    let all = Rect { x: 0.0, y: 0.0, width: pixels.to_f64(), height: pixels.to_f64() }
+    if is_image {
+        let contexts = Cocoa.ns_context()
+        Cocoa.save_graphics(contexts)
+        Cocoa.use_context(contexts, Cocoa.context_on(contexts, canvas, false))
+        Cocoa.draw_image(image, move all, move Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }, 2, 1.0, true, .None)
+        Cocoa.restore_graphics(contexts)
+    } else {
+        Cocoa.draw_bitmap(canvas, move all, image)
+    }
+    let bitmap = cast.Mac.autorelease(Cocoa.canvas_bitmap(canvas) ?? return .None)
+    .Some(Cocoa.init_image(cast.Mac.alloc(Cocoa.ns_image()), bitmap, move Size { width: 0.0, height: 0.0 }))
+}
+
+pub fn Panel.forget_icons(mut p: Panel) needs { cast.Mac } {
+    for key in p.icons.keys() {
+        let found = p.icons.lookup(key) ?? .None
+        if found is .Some(picture) { cast.Mac.release(picture) }
+    }
+    p.icons = Map.new()
+}

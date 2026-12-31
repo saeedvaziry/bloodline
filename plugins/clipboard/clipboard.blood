@@ -97,13 +97,15 @@ layer Clipboard: cast.Plugin needs { cast.Mac, std.sys.Fs, std.sys.Env, std.sys.
 
     fn preview(mut me: cast.Memory, id: str, mut out: cast.Preview) {
         if is_picture(id) {
-            let bytes = std.sys.Fs.read(id) ?? {
+            let stat = std.sys.Fs.stat(id) ?? {
                 out.text = "This picture is gone"
                 return
             }
             out.image = id.clone()
-            if png_size(bytes) is .Some(size) { out.details.push(cast.Detail { label: "Size", value: "${size.width} × ${size.height}" }) }
-            out.details.push(cast.Detail { label: "File", value: cast.file_size(bytes.len()) })
+            if png_size(cast.first_bytes(id, 24) ?? []) is .Some(size) {
+                out.details.push(cast.Detail { label: "Size", value: "${size.width} × ${size.height}" })
+            }
+            out.details.push(cast.Detail { label: "File", value: cast.file_size(stat.len) })
         } else {
             out.text = id.clone()
             out.details.push(cast.Detail { label: "Characters", value: "${count(id)}" })

@@ -5,6 +5,6 @@ Package {
     deps: [Dep { name: "cast", source: .Path { path: "../kit" }, allow_ffi: true }]
     ffi: Ffi {
         symbols: ["*", "@indirect"]
-        macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreGraphics", "Foundation", "ImageIO"] }
+        macos: Link { frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreGraphics", "Foundation", "ImageIO", "IOSurface"] }
     }
 }

@@ -501,7 +501,8 @@ settings: [
 words can be typed in any order. `.None` is no match, and otherwise it is the item's `score`.
 
 **Files, times and sizes.** `cast.data_folder("<name>")` is where a plugin keeps its files. `cast.seconds()` is the time now,
-`cast.ago(seconds)` gives "2 min ago", and `cast.file_size(bytes)` "269 KB".
+`cast.ago(seconds)` gives "2 min ago", and `cast.file_size(bytes)` "269 KB". `cast.first_bytes(path, count)` reads only the start of a
+file: do not load a large one for its first line or the size of its picture.
 
 **A preview.** `search` sets `preview: true` on its items, and this fills the pane:
 

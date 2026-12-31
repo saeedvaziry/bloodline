@@ -474,7 +474,10 @@ pub fn serve(state: u64, op: u32, input: [u8], mut out: [u8]) -> u64 needs { Plu
     let text = std.bytes.to_str(input) ?? ""
     let reply = Reply {}
     match op {
-        READ => { for i in 0..std.num.min(out.len(), s.reply.len()) { out[i] = s.reply[i] } }
+        READ => {
+            for i in 0..std.num.min(out.len(), s.reply.len()) { out[i] = s.reply[i] }
+            s.reply = [] // It is only asked for once, and can be large.
+        }
         SEARCH => Plugin.search(mut s.me, text, mut reply)
         RUN => Plugin.run(mut s.me, text, mut reply)
         TICK => {

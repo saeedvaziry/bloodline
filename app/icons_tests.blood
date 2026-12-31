@@ -1,0 +1,66 @@
+namespace bloodline
+
+test "an emoji is one picture from the font, also if it is several characters" {
+    provide { std.Unsafe } {
+        provide { Cocoa, cast.Mac } {
+            let pool = Cocoa.pool_push()
+            let font = emoji_font()
+            assert font.is_some()
+            if font is .Some(f) {
+                for emoji in ["😀", "❤️", "👨‍👩‍👧", "🇩🇪", "👋🏽", "1️⃣"] { assert f.picture(emoji, 44).is_some() }
+                // Two of them, and text that the font has nothing for.
+                for other in ["😀😀", "é", "漢", ""] { assert f.picture(other, 44).is_none() }
+            }
+            Cocoa.pool_pop(pool)
+        }
+    }
+}
+
+test "the smallest picture that is large enough comes first, and too small is better than nothing" {
+    let sizes: Vec<EmojiSize> = [EmojiSize { pixels: 20, at: 1 }, EmojiSize { pixels: 64, at: 2 }, EmojiSize { pixels: 160, at: 3 }]
+    assert by_fit(sizes, 20) == [1, 2, 3]
+    assert by_fit(sizes, 21) == [2, 3, 1]
+    assert by_fit(sizes, 500) == [3, 2, 1]
+}
+
+test "small emoji are larger than the letters, and it changes without a jump" {
+    assert emoji_side(12.0) == 15.0
+    assert emoji_side(16.0) == 20.0
+    assert emoji_side(20.0) == 22.0
+    assert emoji_side(24.0) == 24.0
+    assert emoji_side(40.0) == 40.0
+}
+
+test "a number after the end of the data is 0" {
+    provide { std.Unsafe } {
+        provide { Cocoa, cast.Mac, Paper } {
+            let pool = Cocoa.pool_push()
+            let bytes = Paper.bytes(cast.ns("abc"), 4) // UTF-8.
+            assert number_at(bytes, 0, 2) == 0x6162
+            assert number_at(bytes, 2, 1) == 0x63
+            assert number_at(bytes, 2, 2) == 0
+            Cocoa.pool_pop(pool)
+        }
+    }
+}
+
+test "icons are kept once for each size, and not too many of them" {
+    provide { std.Unsafe } {
+        provide { Cocoa, cast.Mac, Paper } {
+            let pool = Cocoa.pool_push()
+            let _ = new_sheet(100, 100)
+            let p = no_window()
+            let area = Rect { x: 0.0, y: 0.0, width: 26.0, height: 26.0 }
+            let color = Cocoa.black(Cocoa.ns_color())
+            for icon in ["🩸", "🩸", "/tmp", "not a symbol, é", "é"] { p.draw_icon(icon, area, color, 1.0) }
+            assert p.icons.len() == 3
+            p.draw_icon("🩸", area, color, 2.0)
+            assert p.icons.len() == 4
+            for i in 1..151 { p.draw_icon("🩸", area, color, i.to_f64()) }
+            assert p.icons.len() <= 100
+            p.forget_pictures()
+            assert p.icons.len() == 0
+            Cocoa.pool_pop(pool)
+        }
+    }
+}

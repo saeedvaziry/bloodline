@@ -7,6 +7,9 @@ pub struct Size { width: f64, height: f64 }
 @derive(Copy) @repr(C)
 pub struct Rect { x: f64, y: f64, width: f64, height: f64 }
 
+@derive(Copy) @repr(C)
+pub struct Range { from: u64, length: u64 }
+
 /// Carbon's `EventTypeSpec` and `EventHotKeyID`.
 @derive(Copy) @repr(C)
 pub struct EventType { class: u32, kind: u32 }
@@ -31,6 +34,8 @@ pub extern service Cocoa {
     fn retain(object: cast.Id) -> cast.Id = "objc_retain";
     fn pool_push() -> u64 = "objc_autoreleasePoolPush";
     fn pool_pop(pool: u64) = "objc_autoreleasePoolPop";
+    /// Gives memory that was freed back to macOS, which it otherwise only gets when it runs out. `zone` 0 is all of it.
+    fn give_back(zone: u64, most: u64) -> u64 = "malloc_zone_pressure_relief";
     @objc_class("NSObject") fn ns_object() -> cast.Id;
     @objc_class("NSMutableDictionary") fn ns_dictionary() -> cast.Id;
     @objc("dictionary") fn dictionary(cls: cast.Id) -> cast.Id;
@@ -79,6 +84,7 @@ pub extern service Cocoa {
     @objc("initWithContentRect:styleMask:backing:defer:") fn init_panel(panel: cast.Id, move rect: Rect, style: u64, backing: u64, lazy: bool) -> cast.Id;
     @objc("setLevel:") fn set_level(panel: cast.Id, level: i64);
     @objc("setCollectionBehavior:") fn set_collection_behavior(panel: cast.Id, behavior: u64);
+    @objc("backingScaleFactor") fn pixels_for_point(window: cast.Id) -> f64;
     @objc("setOpaque:") fn set_opaque(panel: cast.Id, on: bool);
     @objc("setBackgroundColor:") fn set_background(panel: cast.Id, color: cast.Id);
     @objc("setHasShadow:") fn set_shadow(panel: cast.Id, on: bool);
@@ -107,7 +113,13 @@ pub extern service Cocoa {
     @objc("setSelectedTextAttributes:") fn set_selection_look(editor: cast.Id, attributes: cast.Id);
     @objc("setWantsLayer:") fn set_wants_layer(view: cast.Id, on: bool);
     @objc("layer") fn layer(view: cast.Id) -> cast.Id;
+    /// `.None` if it was never on the screen.
+    @objc("layer") fn made_layer(view: cast.Id) -> Option<cast.Id>;
     @objc("setMasksToBounds:") fn set_clips(layer: cast.Id, on: bool);
+    @objc("setBorderWidth:") fn set_border(layer: cast.Id, width: f64);
+    @objc("setBorderColor:") fn set_border_color(layer: cast.Id, color: cast.Id);
+    /// What was drawn on it. Without it, the layer takes no memory until it is drawn again.
+    @objc("setContents:") fn set_drawn(layer: cast.Id, contents: Option<cast.Id>);
     @objc("setMaterial:") fn set_material(view: cast.Id, material: i64);
     @objc("setBlendingMode:") fn set_blending(view: cast.Id, mode: i64);
     @objc("setState:") fn set_state(view: cast.Id, state: i64);
@@ -162,6 +174,8 @@ pub extern service Cocoa {
     @objc("controlAccentColor") fn accent(cls: cast.Id) -> cast.Id;
     @objc("colorWithSRGBRed:green:blue:alpha:") fn rgb(cls: cast.Id, red: f64, green: f64, blue: f64, alpha: f64) -> cast.Id;
     @objc("colorWithAlphaComponent:") fn with_alpha(color: cast.Id, alpha: f64) -> cast.Id;
+    @objc("alphaComponent") fn opacity(color: cast.Id) -> f64;
+    @objc("CGColor") fn layer_color(color: cast.Id) -> cast.Id;
     @objc("setFill") fn set_fill(color: cast.Id);
     @objc_class("NSBezierPath") fn ns_path() -> cast.Id;
     @objc("bezierPathWithRoundedRect:xRadius:yRadius:") fn rounded_rect(cls: cast.Id, move rect: Rect, x: f64, y: f64) -> cast.Id;
@@ -183,6 +197,18 @@ pub extern service Cocoa {
     @objc("drawInBezierPath:angle:") fn fill_gradient(gradient: cast.Id, path: cast.Id, angle: f64);
     @objc_class("NSFont") fn ns_font() -> cast.Id;
     @objc("systemFontOfSize:weight:") fn system_font(cls: cast.Id, size: f64, weight: f64) -> cast.Id;
+    @objc("fontName") fn font_name(font: cast.Id) -> cast.Id;
+    fn font_named(name: cast.Id, size: f64, matrix: u64) -> cast.Id = "CTFontCreateWithName";
+    fn font_table(font: cast.Id, tag: u32, options: u32) -> Option<cast.Id> = "CTFontCopyTable";
+    fn glyph_count(font: cast.Id) -> i64 = "CTFontGetGlyphCount";
+    @objc_class("NSAttributedString") fn ns_styled() -> cast.Id;
+    @objc("initWithString:attributes:") fn init_styled(styled: cast.Id, text: cast.Id, attributes: cast.Id) -> cast.Id;
+    fn line_of(styled: cast.Id) -> cast.Id = "CTLineCreateWithAttributedString";
+    fn line_runs(line: cast.Id) -> cast.Id = "CTLineGetGlyphRuns";
+    fn run_length(run: cast.Id) -> i64 = "CTRunGetGlyphCount";
+    fn run_look(run: cast.Id) -> cast.Id = "CTRunGetAttributes";
+    fn run_glyphs(run: cast.Id, from: i64, count: i64, @ptr mut out: [u16]) = "CTRunGetGlyphs";
+    @objc("subdataWithRange:") fn part(data: cast.Id, move range: Range) -> cast.Id;
     @objc_class("NSMutableParagraphStyle") fn ns_paragraph() -> cast.Id;
     @objc("setLineBreakMode:") fn set_line_break(paragraph: cast.Id, mode: u64);
     @objc("sizeWithAttributes:") fn text_size(text: cast.Id, attributes: cast.Id) -> Size;
@@ -197,7 +223,9 @@ pub extern service Cocoa {
     @objc("configurationWithHierarchicalColor:") fn symbol_color(cls: cast.Id, color: cast.Id) -> cast.Id;
     @objc("configurationByApplyingConfiguration:") fn combined(configuration: cast.Id, other: cast.Id) -> cast.Id;
     @objc("initWithCGImage:size:") fn init_image(image: cast.Id, bitmap: cast.Id, move size: Size) -> cast.Id;
-    fn image_source(url: cast.Id, options: u64) -> Option<cast.Id> = "CGImageSourceCreateWithURL";
+    fn image_source(url: cast.Id, options: cast.Id) -> Option<cast.Id> = "CGImageSourceCreateWithURL";
+    fn source_of(data: cast.Id, options: cast.Id) -> Option<cast.Id> = "CGImageSourceCreateWithData";
+    fn source_image(source: cast.Id, index: u64, options: cast.Id) -> Option<cast.Id> = "CGImageSourceCreateImageAtIndex";
     fn thumbnail(source: cast.Id, index: u64, options: cast.Id) -> Option<cast.Id> = "CGImageSourceCreateThumbnailAtIndex";
     @objc_class("NSNumber") fn ns_number() -> cast.Id;
     @objc("numberWithBool:") fn bool_number(cls: cast.Id, value: bool) -> cast.Id;
@@ -207,6 +235,23 @@ pub extern service Cocoa {
     @objc("restoreGraphicsState") fn restore_graphics(cls: cast.Id);
     @objc("currentContext") fn current_context(cls: cast.Id) -> cast.Id;
     @objc("CGContext") fn canvas(context: cast.Id) -> cast.Id;
+    @objc("graphicsContextWithCGContext:flipped:") fn context_on(cls: cast.Id, canvas: cast.Id, flipped: bool) -> cast.Id;
+    @objc("setCurrentContext:") fn use_context(cls: cast.Id, context: cast.Id);
+    fn new_canvas(data: u64, width: u64, height: u64, bits: u64, row: u64, space: cast.Id, layout: u32) -> Option<cast.Id> = "CGBitmapContextCreate";
+    fn canvas_bitmap(canvas: cast.Id) -> Option<cast.Id> = "CGBitmapContextCreateImage";
+    fn color_space(name: cast.Id) -> Option<cast.Id> = "CGColorSpaceCreateWithName";
+    fn draw_bitmap(canvas: cast.Id, move area: Rect, bitmap: cast.Id) = "CGContextDrawImage";
+    fn space_name(space: cast.Id) -> Option<cast.Id> = "CGColorSpaceCopyPropertyList";
+    fn clear_area(canvas: cast.Id, move area: Rect) = "CGContextClearRect";
+    fn shift(canvas: cast.Id, x: f64, y: f64) = "CGContextTranslateCTM";
+    fn stretch(canvas: cast.Id, x: f64, y: f64) = "CGContextScaleCTM";
+    fn new_surface(look: cast.Id) -> Option<cast.Id> = "IOSurfaceCreate";
+    fn surface_bytes(surface: cast.Id) -> u64 = "IOSurfaceGetBaseAddress";
+    fn lock_surface(surface: cast.Id, options: u32, seed: u64) -> i32 = "IOSurfaceLock";
+    fn unlock_surface(surface: cast.Id, options: u32, seed: u64) -> i32 = "IOSurfaceUnlock";
+    fn is_shown(surface: cast.Id) -> bool = "IOSurfaceIsInUse";
+    fn set_surface_value(surface: cast.Id, key: cast.Id, value: cast.Id) = "IOSurfaceSetValue";
+    fn set_smoothness(canvas: cast.Id, quality: i32) = "CGContextSetInterpolationQuality";
     fn set_opacity(canvas: cast.Id, alpha: f64) = "CGContextSetAlpha";
     fn begin_layer(canvas: cast.Id, move area: Rect, options: u64) = "CGContextBeginTransparencyLayerWithRect";
     fn end_layer(canvas: cast.Id) = "CGContextEndTransparencyLayer";
@@ -345,14 +390,29 @@ pub fn make(cls: cast.Id) -> cast.Id needs { cast.Mac } { cast.Mac.init(cast.Mac
 
 /// The picture in a file, made small enough to draw quickly. The caller owns it.
 pub fn load_picture(path: str, pixels: i32) -> Option<cast.Id> needs { Cocoa, cast.Mac } {
-    let source = cast.Mac.autorelease(Cocoa.image_source(cast.Mac.file_url(cast.Mac.ns_url(), cast.ns(path)), 0) ?? return .None)
-    let options = Cocoa.dictionary(Cocoa.ns_dictionary())
+    // The next one is not read before this one is gone: in full size they can take 30 MB each.
+    let pool = Cocoa.pool_push()
+    let made = read_picture(path, pixels)
+    Cocoa.pool_pop(pool)
+    made
+}
+
+priv fn read_picture(path: str, pixels: i32) -> Option<cast.Id> needs { Cocoa, cast.Mac } {
+    let source = cast.Mac.autorelease(Cocoa.image_source(cast.Mac.file_url(cast.Mac.ns_url(), cast.ns(path)), uncached()) ?? return .None)
+    let options = uncached()
     let yes = Cocoa.bool_number(Cocoa.ns_number(), true)
     Cocoa.put(options, yes, cast.ns("kCGImageSourceCreateThumbnailFromImageAlways"))
     Cocoa.put(options, yes, cast.ns("kCGImageSourceCreateThumbnailWithTransform"))
     Cocoa.put(options, Cocoa.int_number(Cocoa.ns_number(), pixels), cast.ns("kCGImageSourceThumbnailMaxPixelSize"))
     let bitmap = cast.Mac.autorelease(Cocoa.thumbnail(source, 0, options) ?? return .None)
     .Some(Cocoa.init_image(cast.Mac.alloc(Cocoa.ns_image()), bitmap, move Size { width: 0.0, height: 0.0 }))
+}
+
+/// Options for reading a picture that say not to keep it in full size too.
+pub fn uncached() -> cast.Id needs { Cocoa, cast.Mac } {
+    let options = Cocoa.dictionary(Cocoa.ns_dictionary())
+    Cocoa.put(options, Cocoa.bool_number(Cocoa.ns_number(), false), cast.ns("kCGImageSourceShouldCache"))
+    options
 }
 
 /// Whether a file is shown as a small picture instead of as an icon.

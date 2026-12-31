@@ -1,0 +1,107 @@
+namespace bloodline
+
+// The list is drawn on surfaces of our own. macOS would use twice the memory for each pixel, and once a view is drawn often,
+// have the graphics card do it, which keeps a copy of every picture and more.
+
+/// What the list is drawn on, the last one at the end: one that is on the screen, and those for the next times.
+pub struct Surfaces { all: Vec<cast.Id> = [], width: u64 = 0, height: u64 = 0, drawn_at: u64 = 0 }
+
+/// The screen can be behind by two.
+priv const MOST_SURFACES: u64 = 3
+
+/// After how long without drawing only the one on the screen is kept, in nanoseconds.
+priv const REST: u64 = 500_000_000
+
+/// A surface that is being drawn on.
+@derive(Copy)
+pub struct Drawing { surface: cast.Id, canvas: cast.Id }
+
+/// How many bytes a row takes. Graphics cards want a multiple of 64.
+pub fn row_bytes(width: u64) -> u64 { (width * 4 + 63) / 64 * 64 }
+
+/// Has everything that is drawn from here to `Panel.end_drawing` go on the list, counted from its top left. `.None` if there
+/// is nothing to draw on.
+pub fn Panel.begin_drawing(mut p: Panel, now: u64) -> Option<Drawing> needs { Cocoa, cast.Mac } {
+    let area = Cocoa.bounds(p.list)
+    let scale = Cocoa.pixels_for_point(p.window)
+    let width = (area.width * scale).ceil().to_u64()
+    let height = (area.height * scale).ceil().to_u64()
+    if width == 0 || height == 0 { return .None }
+    let surface = p.surfaces.free_one(width, height) ?? return .None
+    p.surfaces.drawn_at = now
+    let _ = Cocoa.lock_surface(surface, 0, 0)
+    let space = cast.Mac.autorelease(Cocoa.color_space(cast.ns(COLORS)) ?? return .None)
+    let made = Cocoa.new_canvas(Cocoa.surface_bytes(surface), width, height, 8, row_bytes(width), space, CANVAS_LAYOUT)
+    let .Some(canvas) = made else {
+        let _ = Cocoa.unlock_surface(surface, 0, 0)
+        return .None
+    }
+    Cocoa.clear_area(canvas, move Rect { x: 0.0, y: 0.0, width: width.to_f64(), height: height.to_f64() })
+    Cocoa.shift(canvas, 0.0, height.to_f64())
+    Cocoa.stretch(canvas, scale, -scale)
+    let contexts = Cocoa.ns_context()
+    Cocoa.save_graphics(contexts)
+    Cocoa.use_context(contexts, Cocoa.context_on(contexts, canvas, true))
+    .Some(Drawing { surface, canvas })
+}
+
+/// Shows what was drawn.
+pub fn Panel.end_drawing(p: Panel, d: Drawing) needs { Cocoa, cast.Mac } {
+    Cocoa.restore_graphics(Cocoa.ns_context())
+    cast.Mac.release(d.canvas)
+    let _ = Cocoa.unlock_surface(d.surface, 0, 0)
+    if Cocoa.made_layer(p.list) is .Some(layer) { Cocoa.set_drawn(layer, .Some(d.surface)) }
+}
+
+/// One that is not on the screen, of this size.
+pub fn Surfaces.free_one(mut s: Surfaces, width: u64, height: u64) -> Option<cast.Id> needs { Cocoa, cast.Mac } {
+    if s.width != width || s.height != height { s.forget() }
+    s.width = width
+    s.height = height
+    // If the screen still has all of them, it is about to let go of the first.
+    let found: Option<cast.Id> = if s.all.len() == MOST_SURFACES { .Some(s.all[0]) } else { .None }
+    for one in s.all {
+        if !Cocoa.is_shown(one) {
+            found = .Some(one)
+            break
+        }
+    }
+    let next = found ?? new_surface(width, height) ?? return .None
+    s.all.retain { one => one != next }
+    s.all.push(next)
+    .Some(next)
+}
+
+/// Lets go of all but the one on the screen, if nothing was drawn for a while.
+pub fn Surfaces.rest(mut s: Surfaces, now: u64) needs { cast.Mac } {
+    if s.all.len() < 2 || now < s.drawn_at + REST { return }
+    let last = s.all[s.all.len() - 1]
+    for one in s.all { if one != last { cast.Mac.release(one) } }
+    s.all = [last]
+}
+
+/// The screen keeps what it shows for as long as it does.
+pub fn Surfaces.forget(mut s: Surfaces) needs { cast.Mac } {
+    for one in s.all { cast.Mac.release(one) }
+    s.all = []
+}
+
+/// The caller owns it.
+pub fn new_surface(width: u64, height: u64) -> Option<cast.Id> needs { Cocoa, cast.Mac } {
+    let look = Cocoa.dictionary(Cocoa.ns_dictionary())
+    let numbers = Cocoa.ns_number()
+    Cocoa.put(look, Cocoa.int_number(numbers, width.to_i32()), cast.ns("IOSurfaceWidth"))
+    Cocoa.put(look, Cocoa.int_number(numbers, height.to_i32()), cast.ns("IOSurfaceHeight"))
+    Cocoa.put(look, Cocoa.int_number(numbers, 4), cast.ns("IOSurfaceBytesPerElement"))
+    Cocoa.put(look, Cocoa.int_number(numbers, row_bytes(width).to_i32()), cast.ns("IOSurfaceBytesPerRow"))
+    Cocoa.put(look, Cocoa.int_number(numbers, 0x42475241), cast.ns("IOSurfacePixelFormat")) // "BGRA"
+    let surface = Cocoa.new_surface(look) ?? return .None
+    let space = cast.Mac.autorelease(Cocoa.color_space(cast.ns(COLORS)) ?? return .Some(surface))
+    if Cocoa.space_name(space) is .Some(list) { Cocoa.set_surface_value(surface, cast.ns("IOSurfaceColorSpace"), cast.Mac.autorelease(list)) }
+    .Some(surface)
+}
+
+/// What every Mac with a good screen can show.
+pub const COLORS: str = "kCGColorSpaceDisplayP3"
+/// Blue, green, red and alpha, which the others are multiplied with.
+pub const CANVAS_LAYOUT: u32 = 2 | (2 << 12)

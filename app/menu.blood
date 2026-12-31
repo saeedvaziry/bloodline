@@ -49,7 +49,7 @@ pub fn Panel.menu_item_at(p: Panel, m: Menu, event: cast.Id) -> Option<u64> need
     m.item_at(Cocoa.convert(p.menu, move Cocoa.location(event), .None).y)
 }
 
-pub fn Panel.draw_menu(p: Panel, m: Menu) needs { Cocoa, cast.Mac } {
+pub fn Panel.draw_menu(mut p: Panel, m: Menu) needs { Cocoa, cast.Mac } {
     let colors = Cocoa.ns_color()
     let strong = Cocoa.label_color(colors)
     let all = Cocoa.bounds(p.menu)
@@ -57,7 +57,7 @@ pub fn Panel.draw_menu(p: Panel, m: Menu) needs { Cocoa, cast.Mac } {
     let button = Rect { x: all.width - wide, y: 0.0, width: wide, height: BUTTON }
     Cocoa.set_fill(Cocoa.with_alpha(strong, if m.marked.is_some() { 0.14 } else { 0.08 }))
     Cocoa.fill(rounded(button, 0.0, 8.0))
-    m.draw_item(m.picked, Rect { x: button.x + 11.0, ..button }, strong)
+    p.draw_item(m, m.picked, Rect { x: button.x + 11.0, ..button }, strong)
     draw_symbol("chevron.down", Rect { x: all.width - 24.0, y: 0.0, width: 14.0, height: BUTTON }, Cocoa.with_alpha(strong, 0.6), 10.0)
 
     let .Some(marked) = m.marked else { return }
@@ -74,15 +74,15 @@ pub fn Panel.draw_menu(p: Panel, m: Menu) needs { Cocoa, cast.Mac } {
             Cocoa.fill(rounded(row, 0.0, 7.0))
         }
         if i == m.picked { draw_symbol("checkmark", Rect { x: row.x + 7.0, y: row.y, width: 14.0, height: ITEM }, strong, 11.0) }
-        m.draw_item(i, Rect { x: row.x + 28.0, ..row }, strong)
+        p.draw_item(m, i, Rect { x: row.x + 28.0, ..row }, strong)
     }
 }
 
 /// The icon and the title, from the left of `area`.
-priv fn Menu.draw_item(m: Menu, at: u64, area: Rect, color: cast.Id) needs { Cocoa, cast.Mac } {
+priv fn Panel.draw_item(mut p: Panel, m: Menu, at: u64, area: Rect, color: cast.Id) needs { Cocoa, cast.Mac } {
     let x = area.x
     if m.has_icon(at) {
-        draw_icon(m.items[at].icon, Rect { x, y: area.y, width: 18.0, height: area.height }, color, 0.75)
+        p.draw_icon(m.items[at].icon, Rect { x, y: area.y, width: 18.0, height: area.height }, color, 0.75)
         x += 24.0
     }
     let title = cast.ns(m.items[at].title)
