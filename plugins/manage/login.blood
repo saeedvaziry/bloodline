@@ -1,0 +1,84 @@
+namespace manage
+
+/// Whether macOS starts the app at login. A service, so that tests can do without macOS. Only macOS remembers the answer,
+/// because the user can change it in System Settings too.
+pub service LoginItem {
+    fn state() -> AtLogin;
+    /// Asks macOS to change it. `state` then tells what came of it.
+    fn set(on: bool);
+    /// Opens the list of login items in System Settings.
+    fn open_settings();
+}
+
+/// `Blocked` is when the user turned it off in System Settings. Then only the user can turn it on again, and only there.
+@derive(Copy, Eq)
+pub enum AtLogin { Off, On, Blocked }
+
+/// What an `SMAppServiceStatus` means. 0 is not registered, and 3 is not found, which an app can be that never was.
+pub fn at_login(status: i64) -> AtLogin {
+    match status {
+        1 => .On
+        2 => .Blocked
+        _ => .Off
+    }
+}
+
+pub extern service ServiceManagement {
+    @objc_class("SMAppService") fn sm_app_service() -> cast.Id;
+    @objc("mainAppService") fn main_app(cls: cast.Id) -> cast.Id;
+    @objc("status") fn status(service: cast.Id) -> i64;
+    @objc("registerAndReturnError:") fn register(service: cast.Id, mut error: u64) -> bool;
+    @objc("unregisterAndReturnError:") fn unregister(service: cast.Id, mut error: u64) -> bool;
+    @objc("openSystemSettingsLoginItems") fn open_login_items(cls: cast.Id);
+}
+
+layer MainApp: LoginItem needs { ServiceManagement } {
+    fn state() -> AtLogin {
+        at_login(ServiceManagement.status(ServiceManagement.main_app(ServiceManagement.sm_app_service())))
+    }
+
+    fn set(on: bool) {
+        let app = ServiceManagement.main_app(ServiceManagement.sm_app_service())
+        let error: u64 = 0
+        let _ = if on { ServiceManagement.register(app, mut error) } else { ServiceManagement.unregister(app, mut error) }
+    }
+
+    fn open_settings() { ServiceManagement.open_login_items(ServiceManagement.sm_app_service()) }
+}
+
+/// The command. It cannot say whether it is on, because the app asks for the commands only once.
+priv fn login() -> cast.Item { cast.Item { id: "login", title: "Start at Login", subtitle: "Bloodline", icon: "power.circle" } }
+
+/// The same row, but it says whether it is on. Other words find it too.
+pub fn find_login(query: str, mut out: cast.Reply) needs { LoginItem } {
+    if query.len() < 3 { return } // As with the store.
+    let row = login()
+    row.score = cast.score(query, row.title) ?? cast.score_words(query, row.title, "launch startup boot autostart automatically log in items") ?? return
+    // Only now, because macOS has to look it up.
+    match LoginItem.state() {
+        .On => {
+            row.subtitle = "On, Enter turns it off"
+            row.icon = "power.circle.fill"
+        }
+        .Off => row.subtitle = "Off, Enter turns it on"
+        .Blocked => row.subtitle = "Off in System Settings, Enter opens them"
+    }
+    out.items.push(move row)
+}
+
+/// Turns it on or off, and says what came of it.
+pub fn toggle_login(mut out: cast.Reply) needs { LoginItem } {
+    let before = LoginItem.state()
+    if before != .Blocked { LoginItem.set(before == .Off) }
+    let after = LoginItem.state()
+    if after == .Blocked {
+        LoginItem.open_settings()
+        out.toast = "Turn on Bloodline in the list of login items"
+    } else if after == before {
+        out.toast = "Could not change the login items"
+    } else if after == .On {
+        out.toast = "Bloodline starts when you log in"
+    } else {
+        out.toast = "Bloodline no longer starts when you log in"
+    }
+}

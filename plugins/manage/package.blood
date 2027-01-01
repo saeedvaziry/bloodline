@@ -1,5 +1,11 @@
 Package {
     name: "manage"
     deps: [Dep { name: "cast", source: .Path { path: "../../kit" }, allow_ffi: true }]
-    ffi: Ffi { symbols: ["plugin", "NSBundle", "mainBundle", "resourcePath", "bundlePath", "objectForInfoDictionaryKey:"] }
+    ffi: Ffi {
+        symbols: [
+            "plugin", "NSBundle", "mainBundle", "resourcePath", "bundlePath", "objectForInfoDictionaryKey:", "SMAppService", "mainAppService", "status",
+            "registerAndReturnError:", "unregisterAndReturnError:", "openSystemSettingsLoginItems",
+        ]
+        macos: Link { frameworks: ["ServiceManagement"] }
+    }
 }

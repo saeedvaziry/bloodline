@@ -9,7 +9,8 @@ It looks for a new version once a day and asks before it installs one. "Check fo
 
 Plugins of your own are compiled on your Mac, which needs [Blood](https://github.com/anomalyco/blood) 0.0.19 and the Xcode command line tools.
 
-It has no Dock icon, and in the menu bar is only what plugins put there. To start it with your Mac, add it in System Settings > General > Login Items.
+It has no Dock icon, and in the menu bar is only what plugins put there. To start it when you log in, type `login`
+and pick "Start at Login". It then starts without opening the panel. The same again turns it off.
 
 ## Use
 
@@ -60,7 +61,7 @@ These come with the app:
 | `system` | Lock, sleep, dark mode, empty the Trash, restart, shut down, log out |
 | `coffee` | "Toggle Coffee" keeps the Mac and its screen awake, until you turn it off or Bloodline quits. A cup in the menu bar shows that it is on, and a click on it turns it off. Closing the lid still lets a laptop sleep. `caffeinate` and `awake` find it too |
 | `web` | Opens links. Searches with `g`, `gh`, `yt`, `w` and `m`, or Google |
-| `manage` | Get Plugins, New Plugin, Open Plugins Folder, Reload Plugins, Reinstall Agent Kit, Check for Updates, About Bloodline, Quit. Typing `version` finds About too, which shows the version that runs |
+| `manage` | Get Plugins, New Plugin, Open Plugins Folder, Reload Plugins, Reinstall Agent Kit, Check for Updates, Start at Login, About Bloodline, Quit. Typing `version` finds About too, which shows the version that runs |
 | `look` | The theme |
 
 "Get Plugins", or `plugins `, has more. Enter installs one, and Enter on one that is installed removes it. They need nothing else on your

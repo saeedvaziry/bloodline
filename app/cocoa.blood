@@ -59,6 +59,12 @@ pub extern service Cocoa {
     @objc("menuBarOwningApplication") fn menu_bar_owner(workspace: cast.Id) -> Option<cast.Id>;
     @objc("activateWithOptions:") fn activate(app: cast.Id, options: u64) -> bool;
     @objc("terminate:") fn terminate(app: cast.Id, sender: Option<cast.Id>);
+    @objc_class("NSAppleEventManager") fn ns_event_manager() -> cast.Id;
+    @objc("sharedAppleEventManager") fn event_manager(cls: cast.Id) -> cast.Id;
+    @objc("currentAppleEvent") fn apple_event(manager: cast.Id) -> Option<cast.Id>;
+    @objc("eventID") fn event_id(event: cast.Id) -> u32;
+    @objc("paramDescriptorForKeyword:") fn apple_event_parameter(event: cast.Id, keyword: u32) -> Option<cast.Id>;
+    @objc("enumCodeValue") fn code(descriptor: cast.Id) -> u32;
     @objc_class("NSBundle") fn ns_bundle() -> cast.Id;
     @objc("mainBundle") fn main_bundle(cls: cast.Id) -> cast.Id;
     @objc("resourcePath") fn resource_path(bundle: cast.Id) -> Option<cast.Id>;

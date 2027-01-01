@@ -244,6 +244,13 @@ priv fn App.ask_preview(mut a: App, row: Row) -> Option<cast.Preview> needs { Ca
     .None
 }
 
+/// Whether macOS starts the app because the user logs in. Only known while it launches: the event for that says so.
+priv fn is_login_launch() -> bool needs { Cocoa } {
+    let event = Cocoa.apple_event(Cocoa.event_manager(Cocoa.ns_event_manager())) ?? return false
+    let reason = Cocoa.apple_event_parameter(event, 0x70726474) ?? return false // "prdt"
+    Cocoa.event_id(event) == 0x6F617070 && Cocoa.code(reason) == 0x6C676974 // "oapp" and "lgit"
+}
+
 priv fn App.launch(mut a: App) needs { Everything } {
     a.usage = Usage.from_text(std.sys.Fs.read_text(a.usage_file) ?? "")
     let timer = Cocoa.timer(Cocoa.ns_timer(), 0.5, a.delegate, Cocoa.sel(c"tick:"), .None, true)
@@ -251,7 +258,7 @@ priv fn App.launch(mut a: App) needs { Everything } {
     a.load_choices()
     a.connect() // The way in works even if no plugin loads.
     let _ = a.refresh()
-    a.open() // So the first launch shows that it works.
+    if !is_login_launch() { a.open() } // So the first launch shows that it works. At login it would be in the way.
 }
 
 // Plugins

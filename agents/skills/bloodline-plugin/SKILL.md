@@ -280,7 +280,7 @@ The layer's `needs` lists the services it uses. `std.sys.Host` provides all of `
 | [`scratch.blood`](examples/scratch.blood) | A view of AppKit in a popup of the menu bar: a text that can be edited |
 | [`party.blood`](examples/party.blood) | A game on a canvas that moves, with a file for the best results. `game.blood` has its rules, `paint.blood` how it looks, and `run.blood`, `rain.blood`, `ice.blood` and `maps.blood` the levels |
 | [`look.blood`](examples/look.blood) | The theme |
-| [`manage.blood`](examples/manage.blood) | Writing files, a progress bar with an icon that spins, and controlling the app. `store.blood` installs other plugins |
+| [`manage.blood`](examples/manage.blood) | Writing files, a progress bar with an icon that spins, and controlling the app. `store.blood` installs other plugins, and `login.blood` turns on something that macOS remembers, with a service that tests replace |
 
 `*_tests.blood` next to them shows how to test each kind.
 

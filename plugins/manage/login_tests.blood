@@ -1,0 +1,53 @@
+namespace manage
+
+/// A Mac whose status is `now`, and `after` once the app asked to be a login item. The numbers are those of macOS.
+layer Pretend(move now: std.sync.Atomic<i64>, after: i64): LoginItem {
+    fn state() -> AtLogin { at_login(now.load(.SeqCst)) }
+    fn set(on: bool) { now.store(if on { after } else { 0 }, .SeqCst) }
+    fn open_settings() {}
+}
+
+priv fn toast() -> str needs { LoginItem } {
+    let out = cast.Reply {}
+    toggle_login(mut out)
+    out.toast
+}
+
+priv fn found(query: str) -> Vec<cast.Item> needs { LoginItem } {
+    let out = cast.Reply {}
+    find_login(query, mut out)
+    out.items
+}
+
+test "it turns on and off, and the row says which" {
+    provide { Pretend(std.sync.Atomic.new<i64>(3), 1) } {
+        assert found("start at login")[0].subtitle.starts_with("Off,")
+        assert toast() == "Bloodline starts when you log in"
+        assert LoginItem.state() == .On && found("start at login")[0].subtitle.starts_with("On,")
+        assert toast() == "Bloodline no longer starts when you log in"
+        assert LoginItem.state() == .Off
+    }
+}
+
+test "what the user turned off in System Settings is turned on there" {
+    provide { Pretend(std.sync.Atomic.new<i64>(2), 1) } {
+        assert found("login")[0].subtitle.contains("System Settings")
+        assert toast() == "Turn on Bloodline in the list of login items"
+        assert LoginItem.state() == .Blocked
+    }
+    provide { Pretend(std.sync.Atomic.new<i64>(3), 2) } { assert toast() == "Turn on Bloodline in the list of login items" }
+}
+
+test "it says so if macOS does not change it" {
+    provide { Pretend(std.sync.Atomic.new<i64>(3), 3) } { assert toast() == "Could not change the login items" }
+}
+
+test "other words find it once, and it takes the place of the command" {
+    provide { Pretend(std.sync.Atomic.new<i64>(1), 1) } {
+        for query in ["start at login", "login", "launch at login", "startup", "autostart", "login items"] {
+            let rows = found(query)
+            assert rows.len() == 1 && rows[0].id == login().id
+        }
+        for query in ["", "st", "safari", "vers", "bloodline version", "info", "changelog", "about", "quit", "new plugin x"] { assert found(query).is_empty() }
+    }
+}
